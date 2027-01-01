@@ -306,13 +306,13 @@ const CRAFT_FEE_RATIO = 0.015;
  *  与 equipAscend.ascendCost 共用同一张价表（itemPricing 是全局唯一权威价表）——
  *  堵「合成把暗金抬进传说只要 8 千、强化所进阶同一步要 360 万」的套利黑洞。
  *  手工费**开炉即收、撤销不退**（CraftPanel 扣款）；config.costMul 可调，设 0 则免费。 */
-export function craftCost(inputs: CraftInput[], mul = 1): number {
+export function craftCost(inputs: CraftInput[], mul = 1, quick = false): number {
   if (!Number.isFinite(mul) || mul < 0) mul = 1;
   if (mul === 0) return 0;
   const base = inputMaxGrade(inputs) || 1;
   const curve = 200 * Math.pow(1.7, base - 1);
   const anchored = gradeMidPark(base) * CRAFT_FEE_RATIO;
-  return Math.round(Math.max(curve, anchored) * mul);
+  return Math.round(Math.max(curve, anchored) * mul * (quick ? 0.8 : 1));
 }
 
 /** 产出槽（喂给 AI 的"你要生成几件、各是什么类别、品级上限多少"）。分解＝多件材料，套装＝玩家自选件数，其余＝一件。*/

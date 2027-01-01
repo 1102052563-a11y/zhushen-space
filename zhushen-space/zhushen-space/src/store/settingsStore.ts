@@ -187,6 +187,24 @@ export function resolveTreeApiChain(source: TextSource = useSettings.getState())
   return resolveFeatureApiChain('skilltree', true, source.textApi, source);
 }
 
+export interface RecipeAiSettings {
+  enabled: boolean;
+  count: number;
+  inventory: boolean;
+  instruction: string;
+}
+
+export function readRecipeAiSettings(value?: unknown): RecipeAiSettings {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<RecipeAiSettings> : {};
+  return {
+    enabled: raw.enabled === true,
+    count: typeof raw.count === 'number' && Number.isFinite(raw.count)
+      ? Math.min(4, Math.max(1, Math.trunc(raw.count))) : 2,
+    inventory: raw.inventory === true,
+    instruction: typeof raw.instruction === 'string' ? raw.instruction.slice(0, 400) : '',
+  };
+}
+
 // SillyTavern 正则脚本（兼容 ST 导出格式）
 export interface RegexScript {
   id: string;
@@ -475,6 +493,8 @@ interface SettingsState {
   evolutionCallLimit: number;
   setEvolutionCallLimit: (n: number) => void;
   setSmartEvolution: (enabled: boolean) => void;
+  recipeAi: RecipeAiSettings;
+  setRecipeAi: (patch: Partial<RecipeAiSettings>) => void;
   narrativePromptMode: PromptMode;   // 普通正文的输入预算，独立于预设篇幅和模型输出参数
   skipNarrativeThinking: boolean;   // 正文末尾预填充 </think>，让思考模型跳过原生思维链直接出正文（提速·省 token）
   forceNarrativeThinking: boolean;  // 正文末尾预填充 <think>，以 assistant 预填充强制模型从思维链开写（根治「正文思维链时有时无」·与 skip 互斥）
@@ -983,6 +1003,8 @@ export const useSettings = create<SettingsState>()(
       evolutionCallLimit: 0,
       setEvolutionCallLimit: n => set({ evolutionCallLimit: evolutionLimit(n) }),
       setSmartEvolution: enabled => set({ smartEvolution: enabled }),
+      recipeAi: readRecipeAiSettings(),
+      setRecipeAi: patch => set(s => ({ recipeAi: readRecipeAiSettings({ ...s.recipeAi, ...patch }) })),
       narrativePromptMode: 'balanced',
       skipNarrativeThinking: false,
       forceNarrativeThinking: true,   // 默认开：预填 <think> 强制每回合出思维链（流式期间自动隐藏思考、只显示正文）；端点若拒绝 assistant 结尾可在设置关掉
@@ -1510,6 +1532,7 @@ export const useSettings = create<SettingsState>()(
           variableRepairEndpoint: typeof persisted?.variableRepairEndpoint === 'string' ? persisted.variableRepairEndpoint : current.variableRepairEndpoint,
           mvuGuardMode: readMvuGuardMode(persisted?.mvuGuardMode ?? current.mvuGuardMode),
           smartEvolution: persisted?.smartEvolution !== false,
+          recipeAi: readRecipeAiSettings(persisted.recipeAi ?? current.recipeAi),
           evolutionCallLimit: evolutionLimit(persisted?.evolutionCallLimit),
           narrativePromptMode: readPromptMode(persisted?.narrativePromptMode),
           compactNarrative: persisted?.compactNarrative === true,

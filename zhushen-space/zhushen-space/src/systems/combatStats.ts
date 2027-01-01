@@ -2,6 +2,7 @@ import { playerTeamPerkAbilities } from '../store/adventureTeamStore';
 import { permanentCombatBonus } from '../store/gameStore';
 import { useCharacters } from '../store/characterStore';
 import { playerTreeAttrBonus } from '../store/skillTreeStore';
+import { useSubProfTree } from '../store/subProfTreeStore';
 import { equipmentGradeNumber, type InventoryItem } from '../store/itemStore';
 import type { NpcRecord, NpcOwnedItem } from '../store/npcStore';
 import type { PlayerAttrs, PlayerProfile, StatusEffect } from '../store/playerStore';
@@ -13,6 +14,20 @@ import { bonusTexts, type BonusSource } from './statSources';
 import { statusBonus } from './statusAttrs';
 
 type Gear = InventoryItem | NpcOwnedItem;
+// 已服用的永久药只由副职回执派生，换装、重算、读档都不把上限再加一遍。
+function alchemyVitals(): BonusSource[] {
+  const s = useSubProfTree.getState().progress.B1?.alchemy;
+  if (s?.version !== 1 || !(s.original || s.apprentice || s.pharmacy) || !s.doses) return [];
+  const result: BonusSource[] = [];
+  const add = (name: string, effect: string) => result.push({ name, effect, sourceLabel: '炼金药剂' });
+  if (s.doses['圣痕药剂'] === 1) add('圣痕药剂', '生命上限+100');
+  if (s.doses['生命特性·01号'] === 1) add('生命特性·01号', '生命上限+1000，法力上限+400');
+  const count = s.doses['上古秘药'];
+  if (count === 1 || count === 2) add('上古秘药', '生命上限+' + (count * 2500));
+  if (s.doses['太阳秘药'] === 1) add('太阳秘药', s.flags?.includes('太阳秘药·巅峰') ? '生命上限+11%' : '生命上限+6%');
+  return result;
+}
+
 const named = (item: BonusSource) => item.sourceLabel + (item.name ? ' · ' + item.name : '');
 function titleBonuses(id: string) {
   const title = useCharacters.getState().characters[id]?.titles?.find(t => t.equipped);
@@ -70,7 +85,8 @@ function resolveStats(
     int: a.int * realMult, cha: a.cha * realMult, luck: a.luck,
   });
   const combatAttrs = scaled(attrs);
-  const extras = [...talents, ...team, ...titles, ...statuses.map(s => s.source)];
+  const extras: BonusSource[] = [...talents, ...team, ...titles, ...statuses.map(s => s.source)];
+  if (id === 'B1') extras.push(...alchemyVitals());
   const equipment = [...equipped, ...sets];
   const limits = resolvedVitalLimits(attrs, equipment, learned, extras, realMult, ratio);
   // 正文明确给出的单体数值已包含装备。只覆盖指定项，血蓝自定义公式优先。

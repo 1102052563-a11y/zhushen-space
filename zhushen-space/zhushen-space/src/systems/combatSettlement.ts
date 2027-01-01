@@ -21,6 +21,9 @@ import { onStateRollback, stageStateWrite } from './stateTransactionCore';
 import type { RaidProgress, RaidEncounter } from './raidCombat';
 
 type Ref<T> = { current: T };
+import { alchemyReport } from './alchemyCombat';
+import { recordAlchemyBattle } from './alchemy';
+
 export interface CombatSettlement {
   raidRef: Ref<RaidProgress | null>;
   currentEncounterRef: Ref<RaidEncounter | null>;
@@ -151,6 +154,8 @@ export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
   const vitals = combatFinalVitals(C.battle);
   runStateTransaction('战斗结算', () => {
     applyCombatVitals(vitals);
+    const alchemyNotes=alchemyReport(C.battle);
+    if(alchemyNotes.length)recordAlchemyBattle(alchemyNotes);
     for (const report of miefaReports(C.battle,victor)) finishMiefaBattle(report);
     for (const report of molianReports(C.battle,victor)) applyMolianBattle(report);
     // NPC 档案平时合并写入。让这批 HP/EP 在战斗结束标记之前落盘，失败时一并补偿。

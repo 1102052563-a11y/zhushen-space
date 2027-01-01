@@ -34,7 +34,7 @@ export const managerKeywords: Partial<Record<ManagerPage, string>> = {
   'arena-manager': '竞技场设置 竞技场API 榜单 对手 奖励 共用API 共享接口 强化接口',
   'chest-manager': '开启宝箱设置 开箱设置 开启箱子 开宝箱 开箱API 共用API 共享接口 强化接口',
   'skilltree-manager': '技能树设置 共用API 共享接口 成长接口',
-  'subprof-manager': '副职业设置 共用API 共享接口 成长接口',
+  'subprof-manager': '副职业设置 共用API 共享接口 成长接口 AI配方 AI图纸 AI药剂 AI生成配方 AI生成图纸 AI生成药剂配方 药方 炼金术 食谱 卷轴 背包材料',
   'enhance-manager': '装备强化设置 共用API 共享接口 强化接口',
   'skill-upgrade-manager': '技能强化设置 技能升级 天赋强化 技能融合 天赋融合 共用API 共享接口 强化接口',
   'craft-manager': '合成工坊设置 共用API 共享接口 强化接口',

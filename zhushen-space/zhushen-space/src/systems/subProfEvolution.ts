@@ -17,13 +17,13 @@ export function prepareSubProfEvolution(narrative: string) {
     if (m.idx > (seen[sp.name] ?? 0)) tierUpProfs.push(sp.name);
   }
   const pending = tierUpProfs.flatMap(prof => (subs.find(x => x.name === prof)?.recipes ?? [])
-    .filter(r => r.mvuEvoTier !== masteryOf[prof].idx).map(r => ({ prof, id:r.id, name:r.name }))).slice(0,8);
+    .filter(r => !r.alchemyId && r.mvuEvoTier !== masteryOf[prof].idx).map(r => ({ prof, id:r.id, name:r.name }))).slice(0,8);
   const qualiaList = pending.map(r => r.prof + '::' + r.name);
 
   // 预筛和落盘共用同一组实作证据。只回顾工坊、交付成品或读到图纸时不调成长接口。
   const single = subs.length === 1 && subs[0].recipes?.length === 1;
   const practiced = new Set(subs.flatMap(sp => (sp.recipes ?? [])
-    .filter(r => practicedRecipe(narrative || '', r.name, sp.name, single))));
+    .filter(r => !r.alchemyId && practicedRecipe(narrative || '', r.name, sp.name, single))));
   const mentioned = practiced.size > 0;
   if (!mentioned && qualiaList.length === 0) return;
 
@@ -65,7 +65,7 @@ export function settleSubProfEvolution(guard: { current(): boolean }, plan: Plan
       if (typeof prof !== 'string' || !prof) continue;
       const requested = d.name ?? d.recipe;
       const matches = subs.find(sp => sp.name === prof)?.recipes?.filter(r => r.name === requested);
-      if (matches?.length !== 1) continue;
+      if (matches?.length !== 1 || matches[0].alchemyId) continue;
       const key = JSON.stringify([prof, matches[0].id, c.type]);
       if (appliedSteps.has(key)) continue;
       if (c.type === 'bumpRecipe') {
@@ -98,7 +98,7 @@ export function settleSubProfEvolution(guard: { current(): boolean }, plan: Plan
     // 空指令或只提升熟练度不能消费升档。遗漏的质变让下一轮继续处理。
     for (const prof of tierUpProfs) {
       const recipes = useCharacters.getState().characters.B1?.subProfessions?.find(sp => sp.name === prof)?.recipes ?? [];
-      if (recipes.length && recipes.every(recipe => recipe.mvuEvoTier === masteryOf[prof].idx)) {
+      if (recipes.length && recipes.every(recipe => recipe.alchemyId || recipe.mvuEvoTier === masteryOf[prof].idx)) {
         useSubProfTree.getState().setEvoSeenTier('B1', prof, masteryOf[prof].idx);
       }
     }

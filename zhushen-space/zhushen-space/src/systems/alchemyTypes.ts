@@ -1,0 +1,53 @@
+/** 仅认证入库产物具有批号。玩法数据随角色副职账本走，不进星图模板。 */
+export interface AlchemyProduct {
+  id:string
+  batch:string
+  variant?:string
+  potency?:boolean
+  uses?:number
+  day?:number
+  review?:string
+}
+export interface AlchemyState {
+  version:1
+  revision:number
+  original:boolean
+  apprentice:boolean
+  pharmacy:boolean
+  pp:number
+  flags:string[]
+  notes:string[]
+  known:Record<string,string>
+  variant:Record<string,string>
+  made:Record<string,number>
+  doses:Record<string,number>
+  batches:Record<string,string>
+  day:number
+  clock:{world:string;stamp:number|null;turn:number}
+  slots:number
+  lastRead?:number
+  lastLinden?:number
+  fastDay?:number
+  page:number
+  marks:number
+  main?:string
+  minor?:string
+  bomb?:string
+  active?:string
+  companion?:AlchemyProduct
+  research?:string
+  exam:number
+  wins:number
+  title?:string
+  rank:number
+  train:number
+  station?:string
+  outpost?:string
+  pause?:boolean
+  orders:number
+  reputation:number
+  returns:number
+  lastWorld:string
+  battle:number
+  evidence:Record<string,number>
+}

@@ -5,6 +5,9 @@ import { useSubProfTree, isRecipeNode, subProfMastery, subProfTreeProgress, lear
 import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
 import { useTreeWallet, TreeGoal, TreeTargetLink, LegacyNodes } from './TreeGrowth';
 import { RecipeActions } from './RecipeActions';
+import { RecipeGenerator } from './RecipeGenerator';
+import { learnedMode } from '../systems/craftLearned';
+import { AlchemyDesk } from './AlchemyDesk';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useCharacters, sameProf, type SubProfession, type Recipe } from '../store/characterStore';
@@ -45,6 +48,7 @@ function Bar({ value, cls }: { value: number; cls: string }) {
 }
 
 export default function SubProfessionPanel({ onClose }: { onClose: () => void }) {
+  const [lab, setLab] = useState(false);
   const trees = useSubProfTree((s) => s.trees);
   const current = useSubProfTree((s) => s.progress.B1);
   const wallet = useTreeWallet();
@@ -149,12 +153,14 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
   };
   const doExchange = (n: number) => { if (useSubProfTree.getState().exchangePP('B1', n) > 0) force((x) => x + 1); };
   const totalRecipes = subProfs.reduce((a, sp) => a + (sp.recipes?.length ?? 0), 0);
+  if (lab) return <AlchemyDesk back={() => setLab(false)} close={onClose} />;
 
   return (
     <TreeWorkspace key={focus?.recipeId ?? ''} craft trees={treeList} tree={tree} progress={stats}
       potential={avail} ranks={ranks} selectedId={selId} availableIds={availableIds} onClose={onClose}
       onTree={browseTo} onSelect={selectNode} busy={!!qualiaBusy}
       banner={<TreeTargetLink craft close={onClose} jump={browseTo} />}
+      professionTools={<button type="button" disabled={!!qualiaBusy} onClick={() => setLab(true)}>炼金原典</button>}
       initialBook={!!focus?.recipeId}
       notice={msg} status={known && mastery ? mastery.tier + ' · ' + mastery.spent + ' 点' : tree ? '未入门' : effTier} recipeCount={totalRecipes}
       recipeBook={subProfs.length ? subProfs.map(sp => <SubProfCard key={sp.name} sp={sp} mastery={subProfMastery(sp.name, 'B1')}
@@ -262,6 +268,7 @@ function SubProfCard({ sp, mastery, close, focusRecipe }: { sp: SubProfession; m
 
       {adding && <RecipeForm label={label} onCancel={() => setAdding(false)} onSubmit={(r) => { addRecipe('B1', sp.name, { id: `RM_${Date.now()}_${Math.floor(Math.random() * 1000)}`, ...r }); setAdding(false); }} />}
 
+      {label !== '技法' && learnedMode(sp.name) && <RecipeGenerator professions={[sp.name]} onSave={() => setOpen(true)} />}
       {open && recipes.length > 0 && (
         <div className="space-y-1.5 pt-1 border-t border-edge/40">
           {recipes.map((r) => <RecipeRow key={r.id || r.name} r={r} label={label}
@@ -298,10 +305,10 @@ function RecipeRow({ r, label, onSave, onDelete, profession, focused, close }: {
           {r.output && <div><span className="text-dim/45">{label === '技法' ? '效果' : '产物'} · </span>{r.output}</div>}
           {r.desc && <div className="italic text-dim/55">{r.desc}</div>}
           <RecipeActions profession={profession} recipe={r} close={close} />
-          <div className="flex justify-end gap-3 pt-0.5">
+          {!r.alchemyId && <div className="flex justify-end gap-3 pt-0.5">
             <button onClick={() => setEditing(true)} className="text-[11px] text-god/70 hover:text-god">编辑</button>
             <button onClick={onDelete} className="text-[11px] text-blood/50 hover:text-blood">删除</button>
-          </div>
+          </div>}
         </div>
       )}
     </div>

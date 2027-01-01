@@ -70,10 +70,11 @@ function professions(items: SubProfession[], prev: Data, next: Data) {
     const prevRecipes = row(a.配方), recipes = row(b.配方);
     const names = Object.keys(prevRecipes);
     const current = job.recipes ?? [];
-    job.recipes = current.filter((_, i) => !names[i] || Object.hasOwn(recipes, names[i]));
+    job.recipes = current.filter((r, i) => r.alchemyId || !names[i] || Object.hasOwn(recipes, names[i]));
     function put(key: string, data: Data) {
       const prior = row(prevRecipes[key]);
       const prevRecipe = current[names.indexOf(key)];
+      if (prevRecipe?.alchemyId || (!key && current.some(r => r.alchemyId && r.name === data.名称))) return;
       const recipe: Recipe = { ...(prevRecipe ?? { id: crypto.randomUUID(), name: key, addedAt: Date.now() }) };
       assign(recipe, prior, data, { _名称: 'name', 名称: 'name', 档位: 'tier', 材料: 'materials', 产物: 'output', 描述: 'desc' });
       assign(recipe, prior, data, { _熟练度: 'progress', 熟练度: 'progress' }, num);

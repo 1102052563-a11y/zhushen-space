@@ -11,6 +11,7 @@ import { inspectLearnedRecipe, learnedEffectKey, learnedIssue, ownedRecipe, reci
 import { useCharacters } from './characterStore';
 import { territoryCraftDiscount } from '../systems/territoryStaff';
 import { savePanelChange } from '../systems/panelAutoSave';
+import type { AlchemyQuote } from '../systems/alchemyCraft';
 
 /* ════════════════════════════════════════════
    合成工坊 store（drpg-craft）
@@ -78,6 +79,7 @@ export type CraftPhase = 'idle' | 'generating' | 'preview' | 'error';
 
 export interface CraftSession {
   learned?: LearnedTarget;
+  alchemyQuote?: AlchemyQuote;
   modeId: string;
   inputs: CraftSessionInput[];
   tendency: string;
@@ -174,7 +176,7 @@ interface CraftState {
   setSuitPieces: (n: number) => void;      // 套装锻造：自选件数（2~6）
   setPendingSet: (def: PendingEquipSetDef | null) => void;   // 套装锻造：套装定义预览
   /** 校验 + 掷品质 + 记手工费；成功返回 {ok:true}，失败返回原因。随后由 App 调 runCraftPhase。*/
-  startCraft: () => { ok: boolean; why?: string };
+  startCraft: (quote?: AlchemyQuote) => { ok: boolean; why?: string };
   setGenerating: () => void;
   setPending: (products: CraftProduct[]) => void;
   setError: (msg: string) => void;
@@ -262,7 +264,7 @@ export const useCraft = create<CraftState>()(
 
       setPendingSet: (def) => set((s) => ({ session: { ...s.session, pendingSet: def } })),
 
-      startCraft: () => {
+      startCraft: (quote) => {
         const s = get();
         const mode = craftMode(s.session.modeId);
         if (s.session.phase !== 'idle') return { ok: false, why: '请先确认或撤销当前合成' };
@@ -273,12 +275,14 @@ export const useCraft = create<CraftState>()(
         if (issue) return { ok: false, why: issue };
         const v = validateInputs(mode, s.session.inputs, s.session.suitPieces);
         if (!v.ok) return v;
-        const cost = craftCost(s.session.inputs, s.config.costMul * (1 - territoryCraftDiscount() / 100));
+        if (quote?.id !== s.session.learned?.recipe.alchemyId || quote?.issue)
+          return { ok: false, why: quote?.issue || '请重新从原典配方备料' };
+        const cost = craftCost(s.session.inputs, s.config.costMul * (1 - territoryCraftDiscount() / 100), quote?.quick);
         if (!Number.isSafeInteger(cost) || cost > useItems.getState().currency.乐园币) {
           return { ok: false, why: '乐园币不足，请检查手工费' };
         }
         const quality = rollCraftQuality(s.session.inputs, mode, Math.random, s.session.suitPieces);
-        set({ session: { ...s.session, quality, cost, pending: null, phase: 'generating', error: undefined } });
+        set({ session: { ...s.session, alchemyQuote: quote, quality, cost, pending: null, phase: 'generating', error: undefined } });
         return { ok: true };
       },
 
@@ -288,7 +292,7 @@ export const useCraft = create<CraftState>()(
       resetResult: () => set((s) => ({ session: { ...s.session, pending: null, pendingSet: null, phase: 'generating', error: undefined } })),
       backToStaging: () => {
         const { session } = get();
-        set({ session: { ...session, pending: null, pendingSet: null, quality: null, cost: 0, phase: 'idle', error: undefined } });
+        set({ session: { ...session, alchemyQuote: undefined, pending: null, pendingSet: null, quality: null, cost: 0, phase: 'idle', error: undefined } });
         // 玩家主动撤销后本炉已结束。手工费不退，保留未消耗的材料。
         if (session.cost > 0) savePanelChange();
       },
@@ -299,10 +303,12 @@ export const useCraft = create<CraftState>()(
           // 配比、倾向和套装件数都参与区分；重复制作更新最近的一次产物。
           const signature = learnedEffectKey(s.session);
           const effect = s.session.pending?.[0]?.effect;
-          const key = signature ? JSON.stringify([recipe, s.session.learned?.profession, s.session.learned?.recipe.id,
-            s.session.quality?.tier, s.session.quality?.ceilingGrade]) : JSON.stringify(recipe);
+          const target = s.session.learned;
+          const original = s.session.alchemyQuote && target ? { profession: target.profession, recipeId: target.recipe.id } : undefined;
+          const key = signature || original ? JSON.stringify([recipe, target?.profession, target?.recipe.id,
+            s.session.quality?.tier, s.session.quality?.ceilingGrade, ...(original ? [s.session.alchemyQuote?.variant] : [])]) : JSON.stringify(recipe);
           const learned = signature && effect ? { signature, effect } : undefined;
-          return { discovered: { ...s.discovered, [key]: { name: names.join('、'), at: Date.now(), recipe, learned } } };
+          return { discovered: { ...s.discovered, [key]: { name: names.join('、'), at: Date.now(), recipe, learned, original } } };
         }),
 
       prepareLearned: (profession, recipeId) => {
@@ -338,6 +344,8 @@ export const useCraft = create<CraftState>()(
       stageRecipe: (key) => {
         const { session, discovered, config } = get();
         if (session.phase !== 'idle') return '请先完成或撤销当前合成';
+        const original = discovered[key]?.original;
+        if (original) return get().prepareLearned(original.profession, original.recipeId);
         const recipe = discovered[key]?.recipe;
         if (!recipe) return '这条记录没有保存材料用量';
         const match = matchCraftRecipe(recipe, useItems.getState().items, config.enabledModes);

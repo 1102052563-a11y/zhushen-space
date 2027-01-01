@@ -29,6 +29,7 @@ import { learnedEffectKey, learnedIssue, ownedRecipe, productOf } from './craftL
 import { subProfMastery } from '../store/subProfTreeStore';
 import { recordPanelFact } from './panelHistory';
 import type { GemSlotKind } from '../store/itemStore';
+import { alchemyEnergy, alchemyPreview, registerAlchemy, settleAlchemy, validateAlchemy } from './alchemyCraft';
 
 /* 炼晶：把玩家倾向解析成 gemEngine 的 want（指定宝石属性/镶嵌部位；无匹配则返回 undefined 走随机）。
    attr 必须是 gemEngine 里存在的属性名（对不上就 graceful fallback 到 slot / 随机）。 */
@@ -100,6 +101,7 @@ function openWorkshop(regen: boolean) {
   const C = useCraft.getState();
   if (C.session.phase === 'generating') throw Error('本次合成还在生成中。');
   checkLearned(C.session);
+  const quote = validateAlchemy(C.session);
   const stock = validateMaterials(C.session.inputs, false);
   if (C.session.modeId === 'inscribe' && [...stock.keys()].some(it =>
     ['武器', '防具', '饰品'].includes(it.category) && it.quantity !== 1)) {
@@ -112,14 +114,14 @@ function openWorkshop(regen: boolean) {
     if (C.config.enabledModes[C.session.modeId] === false) throw Error('该合成门类已关闭，请选择其他门类。');
   }
   // 先确认本炉的可用路由，避免扣费或清掉仍能确认的预览。炼晶完全在本地完成。
-  const local = C.session.modeId === 'crystal';
+  const local = C.session.modeId === 'crystal' || !!quote;
   const chain = local ? [] : manufacturingChain('craft').filter(api => api.baseUrl?.trim() && keysOf(api).length);
   if (!local && !chain.length) throw Error('合成 AI 接口未配置，请在「变量管理 → 合成工坊」选择共享接口，或配置正文接口。');
   if (regen) {
     C.resetResult();
     return chain;
   }
-  const start = C.startCraft();
+  const start = C.startCraft(quote);
   if (!start.ok) throw Error(start.why || '无法合成。');
   const fee = useCraft.getState().session.cost;
   if (fee > 0) payManufacturing('乐园币', -fee, '合成工坊·开炉手工费');
@@ -129,6 +131,7 @@ function openWorkshop(regen: boolean) {
 async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: ReturnType<typeof manufacturingChain>): Promise<{ products: CraftProduct[]; suit?: CraftSession['pendingSet'] }> {
   const mode = craftMode(sess.modeId);
   if (!sess.quality) throw Error('本次合成未掷定品质。');
+  if (sess.alchemyQuote) return { products: [alchemyPreview(sess)] };
   // 炼晶在本地生成可镶嵌宝石，倾向可指定属性或部位。
   if (mode.id === 'crystal') {
     const gem = generateGem(sess.quality.ceilingName, Math.random, craftGemWant(sess.tendency)).item;   // 倾向可指定属性/部位
@@ -351,7 +354,8 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   if (sess.modeId === 'suit' && !sess.pendingSet) throw Error('套装定义缺失，请重新生成。');
   if (!sess.quality || sess.pending.length !== sess.quality.outputCount) throw Error('产物数量不符，请重新生成。');
   checkLearned(sess);
-  if (sess.learned && sess.quality.tier !== 'fail' && sess.pending[0]?.name !== productOf(sess.learned.recipe))
+  validateAlchemy(sess);
+  if (sess.learned && !sess.alchemyQuote && sess.quality.tier !== 'fail' && sess.pending[0]?.name !== productOf(sess.learned.recipe))
     throw Error('配方与成品不符，请重新生成。');
   const base = sess.modeId === 'inscribe' && sess.quality.tier !== 'fail' ? sess.inputs.find(isCraftEquipment) : undefined;
   if (base) {
@@ -361,6 +365,8 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   }
   const consumed = sess.inputs.filter(x => x !== base);
   const stock = validateMaterials(consumed, false);
+  const spentEp = alchemyEnergy(sess);
+  const alchemy = settleAlchemy(sess);
   consumeMaterials(consumed, false);
   // 镶嵌只属于原件。旧档堆叠还有剩余时，宝石仍留在原编号上，不能重复返还。
   for (const [it, count] of stock) {
@@ -426,7 +432,9 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
       equipSet: suitKey || undefined,   // 套装部件烘焙所属套装 key
       quantity: 1, equipped: false, tags: suitKey ? ['合成工坊', '套装'] : sess.learned ? ['合成工坊', '按图制作'] : ['合成工坊'],
       acquisition: `合成工坊·${craftMode(sess.modeId).name}`,
+      ...(alchemy ? { alchemy } : {}),
     });
+    if (alchemy) registerAlchemy(alchemy, p.gradeDesc);
   }
   const practice = learnedPractice(sess);
   if (sess.learned && practice) {
@@ -446,7 +454,9 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
     const suitNote = suitKey && sess.pendingSet
       ? `已铸成套装「${sess.pendingSet.name}」（${sess.pendingSet.pieces} 件套：套装效果按已装备件数递进激活——${sess.pendingSet.tiers.map((t) => `${t.need}件:${t.bonus}`).join('；')}）。`
       : '';
-    if (names) pushSceneNotice(`【场外·合成】玩家在合成工坊（${craftMode(sess.modeId).name}）合成/炼制出：${names}。${suitNote}${isTame ? '已收服为随从宠物。' : '已入库。'}正文据此知晓即可，勿重复发放。`);
+    const lab = sess.alchemyQuote ? '本炉已扣 ' + spentEp + ' EP。' +
+      (alchemy ? '已登记炼金作品。' : '未制成合格作品，不可充作交付。') : '';
+    if (names) pushSceneNotice(`【场外·合成】玩家在合成工坊（${craftMode(sess.modeId).name}）合成/炼制出：${names}。${suitNote}${isTame ? '已收服为随从宠物。' : '已入库。'}${lab}正文据此知晓即可，勿重复发放。`);
   } catch { /* 通报失败不阻断 */ }
   C.endSession();
 }
@@ -495,6 +505,7 @@ export function createWorkshop() {
         return { ok: false, error: '本次合成已结束。' };
       }
       checkLearned(session);
+      validateAlchemy(session);
       if (body && !useItems.getState().items.includes(body)) throw Error('附魔本体已变更，请重新生成。');
       const profile = usePlayer.getState().profile;
       for (const p of result.products) {
@@ -510,7 +521,7 @@ export function createWorkshop() {
           p.gradeDesc, [p.name, p.subType, p.combatStat].join(' '), p.score);
       }
       // 炸炉的白色产物保留名称与外观，不能被模型写入高额属性、套装加成或高阶技能。
-      if (session.quality?.tier === 'fail' && session.modeId !== 'crystal') {
+      if (session.quality?.tier === 'fail' && session.modeId !== 'crystal' && !session.alchemyQuote) {
         for (const p of result.products) {
           if (session.learned && p.name === productOf(session.learned.recipe)) p.name = '失败品·' + p.name;
           p.affix = p.attrBonus = p.combatStat = undefined;

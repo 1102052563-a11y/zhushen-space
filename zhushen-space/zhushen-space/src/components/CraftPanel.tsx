@@ -11,6 +11,11 @@ import { bindsTrueName } from '../systems/forgeRules';
 import { availableForCraft, craftInputOf } from '../systems/craftRecipes';
 import { inspectLearnedRecipe, learnedIssue, productOf } from '../systems/craftLearned';
 import { learnedPractice } from '../systems/craftSession';
+import { alchemyEnergy, quoteAlchemy } from '../systems/alchemyCraft';
+import { alchemyFormula } from '../systems/alchemyCatalog';
+import { useCombat } from '../store/combatStore';
+import { useGame } from '../store/gameStore';
+import { useSubProfTree } from '../store/subProfTreeStore';
 import { useCharacters } from '../store/characterStore';
 import { tiersForPieces } from '../systems/equipSets';
 import CraftRecipeBook from './CraftRecipeBook';
@@ -87,10 +92,15 @@ function CraftBill({ session }: { session: CraftSession }) {
   return (
     <div className="craft-bill">
       <strong>{session.cost > 0 ? `已付手工费 ${session.cost.toLocaleString()} 乐园币` : '本炉免手工费'}</strong>
-      <span>重新生成沿用本炉品质，免手工费。{session.cost > 0 && '撤销不退费。'}</span>
+      {session.alchemyQuote ? <span>
+        {session.alchemyQuote.variant === '改良' && '改良版法力已减 10%（向上取整）。'}
+        {session.alchemyQuote.quick && '快速制造已按八折计费。'}确认扣 {alchemyEnergy(session)} EP。
+        {alchemyEnergy(session) < session.alchemyQuote.ep && '同版同档复现，法力已减免。'}
+        {session.cost > 0 && '撤销不退费。'}{practice?.success ? '成品单独编号入库。' : '本炉仅得废料，不能使用或交付。'}
+      </span> : <span>重新生成沿用本炉品质，免手工费。{session.cost > 0 && '撤销不退费。'}</span>}
       {session.learned && practice && <p>按图制作 · {session.learned.recipe.name}　
         {practice.success ? '确认入库后熟练度 ' + practice.from + ' → ' + practice.to : '本炉不增加配方熟练度'}</p>}
-      {session.learned?.recipe.specialty && session.quality?.tier !== 'fail' && <p>专精 ·
+      {session.learned?.recipe.specialty && session.quality?.tier !== 'fail' && (!session.alchemyQuote || practice?.success) && <p>专精 ·
         {({ potency: '增效，成品效果已在下方标明', economy: '节材，实际消耗以本炉用量为准',
           stability: '稳定复现，已有同档同品级记录时沿用其效果' })[session.learned.recipe.specialty]}</p>}
       <details open={session.inputs.length <= 4}>
@@ -109,6 +119,12 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   // 配方校验读取角色当前的熟练度与改良方向，变化时同步刷新。
   useCharacters(s => s.characters.B1?.subProfessions);
   const target = session.learned;
+  const original = !!target?.recipe.alchemyId;
+  useGame(s => original && s.player);
+  useCombat(s => original && s.battle.active);
+  useSubProfTree(s => original && s.progress.B1?.alchemy);
+  const quote = session.alchemyQuote ?? quoteAlchemy(target);
+  const formula = quote && alchemyFormula(quote.id);
   const view = useMemo(() => target && inspectLearnedRecipe(target.profession, target.recipe, items,
     config.enabledModes), [target, items, config.enabledModes]);
   const issue = learnedIssue(session, items);
@@ -123,7 +139,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const modes = CRAFT_MODES.filter((m) => config.enabledModes[m.id] !== false);
   const mode = craftMode(session.modeId);
   const landDiscount = useTerritory(territoryCraftDiscount);
-  const costPreview = session.inputs.length ? craftCost(session.inputs, config.costMul * (1 - landDiscount / 100)) : 0;
+  const costPreview = session.inputs.length ? craftCost(session.inputs, config.costMul * (1 - landDiscount / 100), quote?.quick) : 0;
   const validation = validateInputs(mode, session.inputs, session.suitPieces);
   const disabledMode = !modes.some(m => m.id === session.modeId);
   const fallbackMode = disabledMode && session.phase === 'idle' ? modes[0]?.id : undefined;
@@ -193,7 +209,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const generating = busy || session.phase === 'generating';
   const preview = session.phase === 'preview' && !!session.pending;
   const errored = session.phase === 'error';
-  const blocked = issue || (!validation.ok ? validation.why : coin < costPreview
+  const blocked = quote?.issue || issue || (!validation.ok ? validation.why : coin < costPreview
     ? `还缺 ${(costPreview - coin).toLocaleString()} 乐园币` : '');
 
   return (
@@ -338,6 +354,11 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                   {target && view && <section className="craft-bill" aria-label="按图制作">
                     <strong>{target.profession} · {productOf(target.recipe)}</strong>
                     <span>熟练度 {target.recipe.progress ?? 0}/100</span>
+                    {formula && quote && <>
+                      <p className="text-emerald-300">原典 · {formula.branch} / {formula.use}　
+                        {quote.variant && quote.variant + '版 · '}预留 {quote.ep} EP{quote.variant === '改良' && ' · 法力九折'}{quote.quick && ' · 快速制造八折'}</p>
+                      <p>按图核定，无需 AI。确认入库时扣除法力和投料，瑕疵及失败仅产生废料。</p>
+                    </>}
                     <p>{view.materials.length ? view.materials.map(m => m.name + ' ' + m.available + '/' + m.qty).join('　') :
                       '原用料 · ' + (target.recipe.materials || '无明确数量，请手动选料')}</p>
                     {target.recipe.specialty && <p>专精 · {({ economy: '节材，首项原用量达到两件的材料少用一件', potency: '增效', stability: '稳定复现，沿用同档同品级成功品效果' })[target.recipe.specialty]}</p>}
@@ -420,8 +441,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
               <button onClick={doConfirm} disabled={busy}
                 className="flex-1 py-2 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-emerald-300 font-semibold text-[13px] hover:bg-emerald-500/20 disabled:opacity-40 transition-colors">{mode.id === 'tame' ? '✅ 收服宠物' : mode.id === 'suit' ? '✅ 确认铸成套装' : '✅ 确认入库'}</button>
             )}
-            <button onClick={() => doGenerate(true)} disabled={busy}
-              className="flex-1 py-2 rounded-lg border border-god/40 text-god/90 text-[13px] hover:bg-god/10 disabled:opacity-40 transition-colors">🔄 重新生成</button>
+            {(!session.alchemyQuote || errored) && <button onClick={() => doGenerate(true)} disabled={busy}
+              className="flex-1 py-2 rounded-lg border border-god/40 text-god/90 text-[13px] hover:bg-god/10 disabled:opacity-40 transition-colors">🔄 重新生成</button>}
             <button onClick={() => useCraft.getState().backToStaging()} disabled={busy}
               className="flex-1 py-2 rounded-lg border border-edge text-dim hover:text-slate-200 text-[13px] disabled:opacity-40 transition-colors">↩ 撤销</button>
           </div>

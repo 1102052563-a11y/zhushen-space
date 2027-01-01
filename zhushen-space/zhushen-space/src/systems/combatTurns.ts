@@ -7,6 +7,7 @@ import { MOLIAN_PREFIX, molianMoves, blockedMolianSkill } from './molianCombat';
 import { MIEFA_PREFIX, miefaMoves } from './miefaCombatActions';
 import { specialAction } from './combatSpecial';
 import { useItems } from '../store/itemStore';
+import { alchemyCommand, alchemyPlan } from './alchemyCombat';
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import { captureBackground } from './backgroundTasks';
@@ -38,6 +39,9 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   const actor=state.participants[actorId];
   const automatic=!!useCombat.getState().config.autoBattle;
   const d=actor?.miefa?.daomo;
+  const item=kind==='item'&&itemId&&actorId==='B1'?useItems.getState().items.find(it=>it.id===itemId):undefined;
+  const alchemical=kind==='item'&&!!itemId&&(alchemyCommand(itemId)||!!item?.alchemy);
+  if(alchemical && alchemyPlan(state,actorId,itemId!,targetIds[0],item,targetIds[1]).blocked)return;
   if(d && kind==='flee' && (d.trapped??0)>actor.miefa!.steps)return;
   if(kind==='skill' && !actor?.charging){
     if(skillId?.startsWith(MOLIAN_PREFIX)) {
@@ -91,7 +95,7 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
       : skillId?.startsWith(MOLIAN_PREFIX) && actor?.molian ? skillId.slice(MOLIAN_PREFIX.length)
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
-    const narration = out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
+    const narration = alchemical || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')
       : describeCombatAction(state, st, actorId, { kind, targetIds, weapon, skillName }, out.logLines);
     const won = checkEnd(st);

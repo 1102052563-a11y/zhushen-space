@@ -110,7 +110,8 @@ export function applyDuelStatus(state:BattleState,actorId:string,targetId:string
   if(!tpl)return false;
   const resist=statusChance(e,a,b);
   const immune=!!(tpl.mod.cannotAct && target.controlWard);
-  const chance=immune?0:resist.chance;
+  const dragon=a.side!==b.side && resist.school!==schools.none && target.status.some(s=>s.id==='alchemy:龙之力');
+  const chance=immune?0:dragon?Math.round(resist.chance*800)/1000:resist.chance;
   const stacks=next;
   const periodic=!!(tpl.mod.dotPerRound || tpl.mod.hotPerRound || tpl.mod.poisonStacks);
   let turns=tag==='poison'?e.turns:tpl.rounds;

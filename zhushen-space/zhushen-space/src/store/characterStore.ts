@@ -143,6 +143,7 @@ export interface Title {
 export const SUBPROF_TIERS = ['新手', '熟练', '专家', '大师', '宗师'] as const;
 
 export interface Recipe {
+  alchemyId?: string;
   specialty?: 'potency' | 'economy' | 'stability';
   craftSpec?: { inputs: { name: string; qty: number; category?: string; subType?: string; gradeDesc?: string }[] };
   mvuEvoTier?: number;  // MVU 分轮质变已完成的职业档序，旧存档缺省为尚未处理
@@ -550,6 +551,8 @@ export const useCharacters = create<CharacterState>()(
           const recs = [...(list[pIdx].recipes ?? [])];
           const rIdx = recs.findIndex((r) => (recipe.id && r.id === recipe.id) || nameEq(r.name, recipe.name));
           const previous = recs[rIdx];
+          // 旧手填表、正文补图均不能覆盖已公证原方。专精和研究保留原方 ID。
+          if (previous?.alchemyId && (recipe.alchemyId !== previous.alchemyId || recipe.id !== previous.id)) return s;
           const entry: Recipe = { ...previous, ...recipe, id: previous?.id || recipe.id,
             progress: Math.min(100, Math.max(0, recipe.progress ?? previous?.progress ?? 0)),
             addedAt: previous?.addedAt ?? Date.now() };

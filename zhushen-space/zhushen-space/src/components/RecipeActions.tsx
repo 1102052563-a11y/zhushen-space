@@ -6,6 +6,7 @@ import { inspectLearnedRecipe, productOf } from '../systems/craftLearned';
 import { availableForCraft } from '../systems/craftRecipes';
 import { draftGrowth, openGrowthPanel, trackGrowth, useGrowthTarget } from '../systems/growthLinks';
 import { RecipeSpecialty } from './RecipeSpecialty';
+import { quoteAlchemy } from '../systems/alchemyCraft';
 
 export function RecipeActions({ profession, recipe, close, treeId, nodeId }: {
   profession: string; recipe: Recipe; close: () => void; treeId?: string; nodeId?: string;
@@ -17,7 +18,9 @@ export function RecipeActions({ profession, recipe, close, treeId, nodeId }: {
   const check = inspectLearnedRecipe(profession, recipe, items, config.enabledModes);
   const missing = check.materials.filter(m => m.qty > m.available);
   const product = productOf(recipe);
-  const stock = items.filter(item => item.name === product && availableForCraft(item)).reduce((n, item) => n + item.quantity, 0);
+  const quote = quoteAlchemy({ profession, recipe });
+  const stock = items.filter(item => item.name === product && availableForCraft(item) &&
+    (!quote || (item.alchemy?.id === quote.id && item.alchemy.batch))).reduce((n, item) => n + item.quantity, 0);
   const seekCommission = () => {
     const terms = !check.modeId ? '请对方说清需要解决的问题、条件和报酬。'
       : stock ? '已有可用的「' + product + '」' + stock + ' 件。先问清所需数量、品质和报价，接单后才考虑交付现货。'
@@ -42,6 +45,8 @@ export function RecipeActions({ profession, recipe, close, treeId, nodeId }: {
         </button>)}
       </div>}
       <p>{check.ok ? '可做 ' + check.batches + ' 炉 · 备料不扣除材料' : check.reason}</p>
+      {quote && <p className={quote.issue ? 'text-amber-300' : 'text-emerald-300'}>{quote.issue ||
+        '确认入库每炉扣 ' + quote.ep + ' EP' + (quote.quick ? ' · 快速制造八折' : '') + ' · 只登记一份实作'}</p>}
       <div className="path-action-row">
         <button type="button" disabled={!config.enabled}
           onClick={() => {

@@ -8,6 +8,7 @@ import './TreeWorkspace.css';
 
 interface DeskProps {
   craft?: boolean;
+  professionTools?: ReactNode;
   tree?: TreeDef;
   trees: TreeDef[];
   progress: { unlocked: number; total: number };
@@ -34,7 +35,7 @@ interface DeskProps {
 
 export function TreeWorkspace({
   craft = false, tree, trees, progress, potential, status, controls, notice, rewards, recipeBook, recipeCount,
-  selectedId, ranks, availableIds, highlightConstId, expressBranches, onTree, onSelect, onClose, children, banner, initialBook, busy,
+  selectedId, ranks, availableIds, highlightConstId, expressBranches, onTree, onSelect, onClose, children, banner, initialBook, busy, professionTools,
 }: DeskProps) {
   const [book, setBook] = useState(!!initialBook);
   const [extra, show] = useState<'controls' | 'rewards'>();
@@ -73,6 +74,7 @@ export function TreeWorkspace({
       {(tree || craft) && <div className="path-tools">
         <h3>{book ? '已学配方' : craft ? '配方星图' : '技能星图'}</h3>
         <div className="path-options">
+          {professionTools}
           {craft && (book
             ? <button type="button" onClick={() => setBook(false)}>返回星图</button>
             : <button type="button" onClick={() => { show(undefined); onSelect(); setBook(true); }}>已学配方 <b>{recipeCount}</b></button>)}

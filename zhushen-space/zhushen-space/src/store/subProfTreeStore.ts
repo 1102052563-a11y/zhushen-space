@@ -24,6 +24,7 @@ import { registerTreePool } from '../systems/treePool';
    ──────────────────────────────────────────────────────────────────────────── */
 
 export interface SubProfTreeProgress extends TreeAccount {
+  alchemy?: import('../systems/alchemyTypes').AlchemyState;
   activeTreeId?: string;
   legacyMastery?: Record<string, number>;
   ranks: Record<string, number>;   // 节点 id → 当前点数(0..maxRank)
@@ -578,7 +579,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
 // 共享潜能池：把「副职业树已花/额外潜能点」登记进 treePool，与技能树合并计算可用潜能
 registerTreePool((charId) => {
   const p = useSubProfTree.getState().progress[charId];
-  return { spent: p?.spent ?? 0, bonus: p?.aiBonusPP ?? 0, kind: 'subProf' };
+  return { spent: (p?.spent ?? 0) + (p?.alchemy?.pp ?? 0), bonus: p?.aiBonusPP ?? 0, kind: 'subProf' };
 });
 
 /* 是否大节点（解锁配方）——供面板判定「学/精进」按钮文案 */

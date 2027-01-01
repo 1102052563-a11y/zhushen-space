@@ -15,6 +15,19 @@ export function takeCombatItem(actor: string, id: string, qty: number): Reverse 
     const at = inventory.items.findIndex(item => item.id === id);
     const item = inventory.items[at];
     if (!item || !(qty > 0 && item.quantity >= qty)) throw Error('战斗道具已不可用。');
+    if(item.alchemy?.id==='龙之力'&&(item.alchemy.uses??0)>1){
+      const uses=item.alchemy.uses!-1;
+      inventory.updateItem(id,{alchemy:{...item.alchemy,uses}});
+      const changed=useItems.getState().items.find(it=>it.id===id);
+      if(changed?.alchemy?.uses!==uses)throw Error('龙之力用量未能写入。');
+      return ()=>{
+        const items=[...useItems.getState().items];
+        const idx=items.findIndex(it=>it.id===id);
+        if(items[idx]!==changed)throw Error('龙之力用量已改变，无法安全撤销。');
+        items[idx]=item;
+        useItems.setState({items});
+      };
+    }
     inventory.consumeItem(id, qty);
     const after = useItems.getState().items.find(it => it.id === id);
     if ((after?.quantity ?? 0) !== item.quantity - qty) throw Error('战斗道具未正确扣除。');

@@ -11,6 +11,7 @@ import { useCharacters, type Skill } from '../store/characterStore';
 import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
+import { alchemyCommands, alchemyPlan, alchemyWarning } from '../systems/alchemyCombat';
 import { useResource } from '../store/resourceStore';
 import { useMp } from '../store/multiplayerStore';
 import { telegraphIntent } from '../systems/enemyAI';
@@ -431,21 +432,27 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const [action, setAction] = useState<CombatActionKind>('attack');
   const [skillId, setSkillId] = useState<string>('');
   const [itemId, setItemId] = useState<string>('');
+  const [safeTarget,setSafeTarget]=useState('');
   const [targets, setTargets] = useState<string[]>([]);
 
   // 轮到（玩家操控的）当前角色时重置选择
   useEffect(() => {
-    if (myTurn) { setAction('attack'); setSkillId(''); setItemId(''); setTargets([]); }
+    if (myTurn) { setAction('attack'); setSkillId(''); setItemId(''); setTargets([]);setSafeTarget(''); }
   }, [myTurn, curId, battle.round, battle.turn]);
 
   // 当前出手角色可用的战斗道具（B1 取背包，队友取 NPC 物品；排除装备/已装备/空数量；要有效果或属消耗类）
   const actorItems = useMemo(() => (curId === 'B1' || (mpMode === 'guest' && curId === `MP_${mySeatId}`)) ? playerItems : (npcsMap[curId ?? '']?.items ?? []), [curId, mpMode, mySeatId, playerItems, npcsMap]);
   const usableItems = useMemo(() => actorItems.filter((i: any) =>
+    (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
     !i.equipped && (i.quantity ?? 0) > 0 && !/武器|防具|饰品|宝石/.test(i.category ?? '')
     && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? '')) && inferItemEffect(i).kind !== 'none'
-  ), [actorItems]);
+  ), [actorItems,curId,battle.alchemy]);
+  const instructions=alchemyCommands(battle,curId);
+  const command=instructions.find(i=>i.id===itemId);
+  const hasItems=usableItems.length>0||instructions.length>0;
   const selItem = usableItems.find(i => i.id === itemId);
-  const itemEffect = selItem && inferItemEffect(selItem);
+  const itemEffect = command?{aoe:command.id==='@alchemy/abort',toEnemy:command.toEnemy}:selItem && inferItemEffect(selItem);
+  const hazard=alchemyWarning(battle);
 
   const activeSkills = useMemo(() => actorSkills.filter(s =>
     !blockedSkill(curActor?.miefa,s) && !blockedMolianSkill(curActor?.molian,s) &&
@@ -525,10 +532,12 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const enemyTeam = battle.order.filter(id => battle.participants[id]?.side === 'enemy');
   const selectedOffer = selectedSkill && !skillLocked(selectedSkill) && offers.has(selectedSkill.id)
     ? specialAction(battle, curId, selectedSkill, target) : undefined;
-  const selectedLock = selectedSkill ? skillLock(selectedSkill, selectedOffer) : '';
+  const formula=action==='item'&&curId==='B1'&&battle.alchemy&&itemId
+    ?alchemyPlan(battle,curId,itemId,target??'',playerItems.find(i=>i.id===itemId),safeTarget):undefined;
+  const selectedLock = selectedSkill ? skillLock(selectedSkill, selectedOffer) : formula?.blocked||'';
   const blocked = !myTurn || stunned || !!charging || apiBusy || !!failure ||
     (action === 'skill' && (!selSkill || !!selectedLock)) ||
-    (action === 'item' && !selItem) || (needsTarget && !target);
+    (action === 'item' && ((!selItem && !command) || !!selectedLock)) || (needsTarget && !target);
   const previewing = !blocked && (action === 'attack' || selectedSkill && !isDomain);
   const forecasts = duel && previewing ? statusForecast(battle, curId, target, selectedSkill) : [];
   const previews = previewing && !selectedOffer
@@ -549,6 +558,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
     : action === 'item' ? '请选择道具' : action === 'skill' ? '请选择技能' : '';
   function hint() {
     if (selectedLock) return selectedLock;
+    if(formula?.hint)return formula.hint;
     if (selectedOffer) {
       const cd = selectedOffer.cooldown;
       const cooldown = cd && !selectedOffer.hint.includes('冷却') ? '冷却 ' + cd + ' 回合' : '';
@@ -584,7 +594,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   }
   function confirm() {
     if (blocked) return;
-    onPlayerAction(action, target ? [target] : [], selectedSkill?.id, action === 'item' ? itemId : undefined);
+    const ids=target?[target]:[];
+    if(safeTarget && formula?.omit.includes(safeTarget))ids.push(safeTarget);
+    onPlayerAction(action, ids, selectedSkill?.id, action === 'item' ? itemId : undefined);
   }
   function skip() { if (myTurn) onPlayerAction('defend', []); }
 
@@ -757,13 +769,14 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {hazard && <div className="text-xs text-amber-200 py-1" role="status">{hazard}</div>}
               <div className="cb-actions" data-duel={duel}>
                 {availableActions.map(a => {
                   const Ic = combatIconFor(a);
                   const reason = a === 'protect' && !teammates.length ? '没有可保护的队友'
                     : a === 'skill' && silenced ? '沉默中，暂时无法施放技能'
                     : a === 'skill' && !activeSkills.length ? '没有主动技能'
-                    : a === 'item' && !usableItems.length ? '没有可用的战斗道具' : undefined;
+                    : a === 'item' && !hasItems ? '没有可用的战斗道具' : undefined;
                   return (
                     <button key={a} type="button" onClick={() => setAction(a)} aria-pressed={action === a}
                       disabled={!!reason} title={reason} data-kind={a}>
@@ -817,10 +830,11 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 );
               })()}
               {action === 'item' && (
-                usableItems.length > 0 ? (
-                  <select aria-label="战斗道具" value={itemId} onChange={e => setItemId(e.target.value)}
+                hasItems ? (
+                  <select aria-label="战斗道具" value={itemId} onChange={e => {setItemId(e.target.value);setSafeTarget('')}}
                     className="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-sm text-slate-200">
                     <option value="">— 选择道具 —</option>
+                    {instructions.map(c=><option key={c.id} value={c.id}>{c.name} · {c.effect}</option>)}
                     {usableItems.map((i: any) => (
                       <option key={i.id} value={i.id}>{i.name}{i.gradeDesc ? ` · ${i.gradeDesc}` : ''} ×{i.quantity}{i.effect ? ` — ${String(i.effect).slice(0, 16)}` : ''}</option>
                     ))}
@@ -829,6 +843,14 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                   <div className="text-xs text-slate-500">没有可用于战斗的道具（炸弹/药剂/丹药等）。</div>
                 )
               )}
+              {!!formula?.omit.length && <label className="text-xs text-amber-200">
+                精密操控 · 本场一次
+                <select aria-label="排除目标" className="bg-slate-800 rounded px-2 py-1 ml-2"
+                  value={formula.omit.includes(safeTarget)?safeTarget:''} onChange={e=>setSafeTarget(e.target.value)}>
+                  <option value="">不排除</option>
+                  {formula.omit.map(id=><option key={id} value={id}>排除 {nameOf(id)}</option>)}
+                </select>
+              </label>}
               {action === 'skill' && offers.size > 0 && <details className="cb-rules">
                 <summary>特殊能力说明{[...offers.values()].some(s => s.pending) ? ' · 含待适配能力' : ''}</summary>
                 {activeSkills.filter(s => offers.has(s.id)).map(s => {

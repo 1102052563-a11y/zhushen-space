@@ -1,0 +1,33 @@
+.recipe-ai {
+  --rai-gold: rgb(var(--c-gold));
+  --rai-soft: color-mix(in srgb, var(--rai-gold) 8%, transparent);
+  min-width: 0;
+  border: 1px solid var(--pc-line);
+  border-radius: 10px;
+  margin-block: 12px;
+  background: rgb(var(--c-panel));
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.recipe-ai .rai-body, .recipe-ai .rai-card > span, .recipe-ai .rai-wish,
+.recipe-ai .rai-fields, .recipe-ai .rai-fields label {display:grid; min-width:0; gap:5px}
+.recipe-ai .rai-body {padding:14px; gap:12px; border-top:1px solid var(--pc-line); grid-template-columns:minmax(0,1fr)}
+.recipe-ai .rai-fields {grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:10px}
+.recipe-ai .rai-heading, .recipe-ai .rai-row {display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between}
+.recipe-ai button, .recipe-ai select, .recipe-ai textarea {
+  min-width:0; max-width:100%; border-radius:7px; padding:7px 11px; border:1px solid var(--pc-line);
+  background:rgb(var(--c-void)); color:inherit; font:inherit; min-height:36px;
+}
+.recipe-ai textarea {width:100%;resize:vertical}
+.recipe-ai .rai-heading {width:100%; background:transparent; border:0; text-align:left; padding:11px 14px}
+.recipe-ai .rai-heading strong, .recipe-ai [role=status], .recipe-ai .rai-card strong {color:var(--rai-gold)}
+.recipe-ai button:disabled {opacity:.5;cursor:not-allowed}
+.recipe-ai button:not(:disabled):hover, .recipe-ai .rai-primary, .recipe-ai .rai-card[data-selected=true] {
+  background:var(--rai-soft); border-color:var(--rai-gold); color:var(--rai-gold);
+}
+.recipe-ai .rai-card {display:flex; align-items:flex-start; gap:10px; padding:12px; border:1px solid var(--pc-line); border-radius:8px; cursor:pointer}
+.recipe-ai .rai-card > span {color:rgb(var(--c-ink))}
+.recipe-ai p, .recipe-ai small, .recipe-ai .rai-row > span, .recipe-ai .rai-heading span {font-size:13px;color:var(--pc-muted); margin:0}
+.recipe-ai [role=status]:empty {display:none}
+.recipe-ai .rai-body input[type=checkbox] {width:16px;height:16px;min-height:16px;flex-shrink:0; accent-color:var(--rai-gold); padding:0; margin-top:3px}

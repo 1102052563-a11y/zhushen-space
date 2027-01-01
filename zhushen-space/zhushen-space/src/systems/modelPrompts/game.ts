@@ -65,6 +65,11 @@ export const gamePrompts = {
     gemini: '按原名和编号。desc 写行家看得懂的细节，实物写材料名和整数数量、成品用途与限制。技法写条件和操作，保留未知结果。',
     deepseek: 'recipes 中每个 id 恰好一次，配方放在 recipe 内。tier 与 kind 对齐。实物写材料名 ×数量和成品用途，技法写现场条件与判断边界。desc 让人看见工艺。',
   },
+  recipeDraft: {
+    title: '副职业 · AI 配方草案',
+    gemini: '只给 recipes 数组所在的 JSON 对象。每张图纸有明确的幻想材料用量、独立用途和生效限制，服从材料清单。',
+    deepseek: '返回单个 JSON 对象。recipes 按请求数量给出，name 只写成品名，materials 逐项给 name 与正整数 qty。effect 写用途及限制。',
+  },
   recipeTreeRewrite: {
     title: '配方节点改写',
     gemini: '只对所选节点落实玩家提出的修改。兼顾同流派材料来源和产物用途，保持其他路线、位置和编号不变。',

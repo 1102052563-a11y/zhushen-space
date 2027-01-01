@@ -8,6 +8,7 @@ import { generationScope, reportGenerationFailure } from '../systems/generationD
 import { parseLastObjectReply } from '../systems/modelJson';
 import { SUBPROFTREE_STRUCT_PROMPT, SUBPROFTREE_RECIPE_PROMPT, SUBPROFTREE_NODES_PROMPT } from '../promptRules';
 import SharedFeatureApi from './SharedFeatureApi';
+import { RecipeAiSettingsPanel } from './RecipeAiSettings';
 import { useTreeViewport } from './useTreeViewport';
 import { TreeFeedback, TreeGeneration, TreeRewrite, TreeTemplates, TreeTools } from './TreeManagerControls';
 import TreeCanvas from './TreeCanvas';
@@ -338,6 +339,7 @@ export default function SubProfTreeManager() {
         onDelete={delTree} onValidate={doValidate} />
       <input ref={fileRef} type="file" accept=".json,.subtree.json" className="hidden" onChange={importTree} />
       <SharedFeatureApi group="trees" />
+      <RecipeAiSettingsPanel />
       <TreeGeneration craft empty={!tree} busy={genBusy} onGenerate={aiGen}
         profession={genProf} setProfession={setGenProf} branches={genBranches} setBranches={setGenBranches}
         source={genRef} setSource={setGenRef} description={genDesc} setDescription={setGenDesc}

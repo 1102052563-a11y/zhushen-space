@@ -25,7 +25,7 @@ import { APP_VERSION } from '../version';
 import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
 import { saveWb } from './wbDb';
 import { flushPersistWrites } from './compressedStorage';
-import { variableTemperatureOf, readMvuGuardMode, readPromptProfile, useSettings } from '../store/settingsStore';
+import { variableTemperatureOf, readMvuGuardMode, readPromptProfile, readRecipeAiSettings, useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useNpcEvo } from '../store/npcEvoStore';
@@ -165,6 +165,7 @@ function plainExtract(s: any): any {
 // settingsStore 专用：显式白名单（综合设置 + API 库/路由/节流/调度 + 记忆引擎 + 世界书/正文预设/正则）。
 // 世界书/正文预设只导用户自己的（非 builtin）——内置项每次启动从 public/presets 重载，导出会徒增体积且导入端重复。
 function settingsExtract(s: any): any {
+  const { count, instruction } = readRecipeAiSettings(s.recipeAi);
   return {
     historyLimit: s.historyLimit,
     allowAutoEquip: s.allowAutoEquip,
@@ -181,6 +182,7 @@ function settingsExtract(s: any): any {
     apiThrottle: s.apiThrottle,
     phaseSched: s.phaseSched,
     smartEvolution: s.smartEvolution,
+    recipeAi: { count, instruction },
     evolutionCallLimit: s.evolutionCallLimit,
     storyConfig: s.storyConfig,
     nmApi: s.nmApi,
@@ -219,6 +221,12 @@ function settingsExtract(s: any): any {
 // settings：世界书/正文预设要保留当前内置项(builtin)，用导入的用户项替换原用户项（避免挤掉内置、避免重复）
 function settingsApply(cur: any, cfg: any): any {
   cfg = currentSettings(cfg);
+  // 配置包仅迁移生成偏好，是否调用和发送背包材料由本机玩家决定。
+  delete cfg.setRecipeAi;
+  if (isRecord(cfg.recipeAi)) {
+    const { count, instruction } = readRecipeAiSettings({ ...cur.recipeAi, ...cfg.recipeAi });
+    cfg.recipeAi = { ...cur.recipeAi, count, instruction };
+  } else delete cfg.recipeAi;
   if ('promptProfile' in cfg) cfg.promptProfile = readPromptProfile(cfg.promptProfile);
   if ('evolutionCallLimit' in cfg) cfg.evolutionCallLimit = evolutionLimit(cfg.evolutionCallLimit);
   if ('mvuContext' in cfg) cfg.mvuContext = readMvuContext(cfg.mvuContext);

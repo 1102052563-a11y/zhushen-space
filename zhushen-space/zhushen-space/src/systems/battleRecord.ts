@@ -130,5 +130,9 @@ export function buildBattleRecord(state: BattleState, victor: Side | null): stri
   if (statTxt) fields.push(`数据=[${statTxt}]`);
   const mh = state.maxHit;
   if (mh) fields.push(`最痛=[${state.initialState[mh.actorId]?.name ?? mh.actorId}以${mh.label}对${state.initialState[mh.targetId]?.name ?? mh.targetId}造成${mh.dmg}]`);
+  if(state.alchemy && (state.alchemy.deployed||state.alchemy.notes.length)) {
+    const pet=state.alchemy.deployed?'造物出战 '+state.alchemy.active+'。':'';
+    fields.push('炼金实战='+briefExchange(pet+state.alchemy.notes.join('。'),220)+'（消耗与效果已结算，不重发或补扣）');
+  }
   return `BATTLE_RECORD: ${fields.join(' | ')}`.replace(/[\r\n]+/g, ' ');
 }

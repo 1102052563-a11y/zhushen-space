@@ -29,6 +29,8 @@ export function ownedRecipe(profession: string, id: string) {
 }
 
 export function productOf(recipe: Recipe) {
+  // 原典产物名由校验过的图纸决定，不信任可编辑的效果前缀。
+  if (recipe.alchemyId) return recipe.name;
   const output = String(recipe.output || '').trim();
   const prefix = output.match(/^([^，。；：:\n]{1,40})[：:]/)?.[1]?.trim();
   if (prefix && !/^(?:产出|效果|产物|成品|用途|品质|作用|获得|制成品)$/.test(prefix)) return prefix;
@@ -50,7 +52,7 @@ function parseMaterials(raw: string): Part[] {
 }
 
 export function recipeParts(recipe: Recipe): Part[] {
-  const saved = recipe.craftSpec?.inputs;
+  const saved = recipe.alchemyId ? undefined : recipe.craftSpec?.inputs;
   const parts = Array.isArray(saved) && saved.length && saved.every(p =>
     p && typeof p.name === 'string' && p.name.trim() && Number.isSafeInteger(p.qty) && p.qty > 0)
     ? saved : parseMaterials(String(recipe.materials || ''));
@@ -115,8 +117,10 @@ export function learnedIssue(session: CraftSession, inventory: InventoryItem[]) 
 }
 
 export function learnedEffectKey(session: CraftSession) {
-  if (!session.learned || !session.quality || session.quality.tier === 'fail') return;
+  if (!session.learned || !session.quality || session.quality.tier === 'fail' ||
+      (session.alchemyQuote && session.quality.tier === 'flawed')) return;
   const { profession, recipe: r } = session.learned;
   return JSON.stringify([profession, r.id, r.name, r.tier, r.materials, r.output, r.craftSpec,
-    session.quality.tier, session.quality.ceilingGrade]);
+    session.quality.tier, session.quality.ceilingGrade,
+    ...(session.alchemyQuote ? [session.alchemyQuote.id, session.alchemyQuote.variant, r.specialty] : [])]);
 }

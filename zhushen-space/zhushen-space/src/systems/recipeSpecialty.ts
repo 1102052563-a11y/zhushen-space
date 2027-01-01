@@ -2,6 +2,7 @@ import { type Recipe, useCharacters } from '../store/characterStore';
 import { learnedMode, ownedRecipe, recipeParts } from './craftLearned';
 import { recordPanelFact } from './panelHistory';
 import { runStateTransaction } from './stateTransaction';
+import { potencyAllowed } from './alchemyCraft';
 
 export type Specialty = NonNullable<Recipe['specialty']>;
 export const specialties = {
@@ -14,6 +15,7 @@ export function chooseSpecialty(profession: string, recipe: Recipe, specialty: S
     if (!learnedMode(profession) || !Object.hasOwn(specialties, specialty) ||
       !recipe.id || ownedRecipe(profession, recipe.id) !== recipe || recipe.specialty ||
       !Number.isFinite(recipe.progress) || (recipe.progress ?? 0) < 100 ||
+      (specialty === 'potency' && recipe.alchemyId && !potencyAllowed(recipe.alchemyId)) ||
       (specialty === 'economy' && !recipeParts(recipe).some(p => p.qty >= 2))) return false;
     useCharacters.getState().addRecipe('B1', profession, { ...recipe, specialty });
     if (ownedRecipe(profession, recipe.id)?.specialty !== specialty) throw Error('专精未写入');

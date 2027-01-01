@@ -11,6 +11,7 @@ export interface CraftRecipe {
 }
 
 export interface CraftDiscovery {
+  original?: { profession: string; recipeId: string };
   learned?: { signature: string; effect: string };
   name: string;
   at: number;

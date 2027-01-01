@@ -176,6 +176,7 @@ export interface RaidProgress {
 export interface RaidEncounter { encId: string; kind: EncounterKind; dungeonId?: string }
 
 export interface BattleState {
+  alchemy?: import('../systems/alchemyCombat').AlchemyFight;
   rules?: 'duel-v2';
   retreat?: boolean;
   specialEvents?: SpecialEvent[];

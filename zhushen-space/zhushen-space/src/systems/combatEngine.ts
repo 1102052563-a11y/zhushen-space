@@ -22,6 +22,8 @@ import { useGame } from '../store/gameStore';
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems, gradeToNum } from '../store/itemStore';
+import { alchemyState } from './alchemy';
+import { alchemyFight, alchemyKind, alchemyCommand, useAlchemyItem, afterAlchemyAction, tickAlchemy, potionRecovery } from './alchemyCombat';
 import type { Skill } from '../store/characterStore';
 import type { BattleState, CombatStatBlock, Combatant, Side, CombatActionKind, DomainState } from '../store/combatStore';
 import { useCombat, newLogId } from '../store/combatStore';
@@ -273,6 +275,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
     return {
       ...(input && {miefaInput:input}),
       ...(scythe && {molianInput:scythe}),
+      ...((alchemyState()?.doses?.['灵魂秘药']??0)>0 && {soulStrength:attrs.int+130}),
       side, name: p.name || '主角', attrs, trueBonus: sumRealAttrs(p.realAttrs), level: p.level, tier: p.tier || realmFromLevel(p.level),
       bioStrength: p.bioStrength || '', favor: undefined,
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
@@ -404,7 +407,9 @@ export function assembleBattle(
   }
   const first = order[0];
   const firstSide = first ? participants[first].side : 'player';
+  const alchemy=blocks.B1?.side==='player'&&!blocks.B1.isTransient&&!ids.some(id=>id.startsWith('MP_'))?alchemyFight():undefined;
   return {
+    ...(alchemy?{alchemy}:{}),
     active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : ctx.training ? {training:true}:{}),
     stage: playerControlled(first, firstSide, manualAlly) ? 'awaiting_player' : 'awaiting_npc',
     round: 1, turn: 0, order, participants, initialState: blocks,
@@ -604,8 +609,18 @@ function reducedDamage(c: Combatant, amount: number): number {
 
 /* 对参战者扣 HP 或讨伐护甲，遵守锁血(完全不掉)/不死(保底1)。返回实扣值 + 说明文案 */
 function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false): { lost: number; note: string } {
+  let division='';
   if (!execution) dmg = reducedDamage(c, dmg);
-  if(state.rules && c.raidArmorDamage===undefined)return specialDamage(state,c,dmg,sourceId,execution);
+  if (!execution && dmg>0 && state.alchemy?.guard===c.id && !statusFlags(c).hpLock && !c.ruleMarks?.some(r=>r.kind==='lock')) {
+    const share=Math.floor(dmg*.3);
+    dmg-=share;delete state.alchemy.guard;
+    division='（凛冬牛头人分担 '+share+' 点）';
+    state.alchemy.notes.push('凛冬牛头人分担 '+share+' 点伤害');
+  }
+  if(state.rules && c.raidArmorDamage===undefined) {
+    const hit=specialDamage(state,c,dmg,sourceId,execution);
+    return division?{...hit,note:division+hit.note}:hit;
+  }
   if (dmg <= 0) return { lost: 0, note: '' };
   const f = statusFlags(c);
   if (f.hpLock) return { lost: 0, note: '（锁血·伤害被冻结）' };
@@ -619,7 +634,7 @@ function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string,
   newHp = Math.max(0, newHp);
   const lost = c.curHp - newHp;
   c.curHp = newHp;
-  return { lost, note };
+  return { lost, note:division+note };
 }
 
 // 保护只改道一次。命中时复核保护者，防止离场、倒下或相互保护时转错目标。
@@ -729,12 +744,13 @@ function fireBossPhases(state: BattleState, id: string): string[] {
 export function tickRoundStart(state: BattleState): void {
   if(state.rules){state.specialEvents=[];state.statusEvents=[];}
   // 战场词缀（P1）：燃烧/中毒 DoT 与回蓝倍率（灼日助燃/雨幕压火/瘴泽助毒/灵潮回蓝…）
-  const bfBurn = bfNum(state.battlefieldAffixes, 'burnDotMult');
+  const burning = bfNum(state.battlefieldAffixes, 'burnDotMult');
   const bfPoison = bfNum(state.battlefieldAffixes, 'poisonDotMult');
   const bfEp = bfNum(state.battlefieldAffixes, 'epRegenMult');
   for (const id of state.order) {
     const c = state.participants[id]; const b = state.initialState[id];
     if (!c || !b || c.left) continue;
+    const bfBurn=burning*alchemyFireFactor(state,id,'火');
     let dot = 0, hot = 0;
     for (const s of c.status) { const mm = s.combat; if (!mm) continue; if (mm.dotPerRound) dot += Math.max(1, Math.round(mm.dotPerRound * (/燃烧|灼烧|点燃/.test(s.name || '') ? bfBurn : 1))); if (mm.hotPerRound) hot += mm.hotPerRound; if (mm.poisonStacks) dot += Math.max(1, Math.round(mm.poisonStacks * Math.max(1, mm.poisonUnit ?? 1) * bfPoison)); }   // 毒伤=层数×毒性单位（旧档无 unit 视为 1）×词缀
     if (c.curHp > 0 && dot > 0) {
@@ -767,6 +783,12 @@ export function tickRoundStart(state: BattleState): void {
       if (s.combat?.actionTimed || (state.rules && (s.combat?.cannotAct || s.combat?.silenced || s.combat?.taunt))) return true;
       return s.durationTurns == null || (state.round - (s.startTurn ?? state.round)) < s.durationTurns;
     });
+  }
+
+  if(state.alchemy) {
+    const log:string[]=[];
+    tickAlchemy(state,alchemyTools(state,log,[]),log);
+    for(const text of log)state.log.push({id:newLogId(),round:state.round,type:'system',actorId:'B1',text,timestamp:Date.now()});
   }
 
   // 领域/阵法每回合结算（主人倒下则消散）
@@ -821,6 +843,10 @@ export function tickRoundStart(state: BattleState): void {
 /* 道具战斗效果：关键词推断（炸弹→伤害、毒瓶→DoT、丹药→回血、药剂→回蓝/增益、护身符→护盾、解毒丹→解控） */
 export interface ItemEffect { kind: 'damage' | 'dot' | 'heal' | 'restoreEp' | 'shield' | 'buff' | 'cleanse' | 'none'; amount: number; aoe: boolean; toEnemy: boolean; name: string; grade: number }
 export function inferItemEffect(item: any): ItemEffect {   // 导出：敌人 AI「濒死吃药」复用同一判定（单一来源）
+  if(item?.alchemy){
+    const kind=alchemyKind(item);
+    return {kind,amount:0,aoe:false,toEnemy:kind==='damage',name:item.alchemy.id,grade:gradeToNum(item.gradeDesc)};
+  }
   const t = `${item?.name ?? ''}${item?.subType ?? ''}${item?.effect ?? ''}${(item?.tags ?? []).join('')}`;
   const grade = Math.max(1, (item?.numeric?.grade as number) ?? gradeToNum(item?.gradeDesc));
   const base = grade * 50;
@@ -875,6 +901,8 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
       logLines:[intent?.reason|| (stale?'该招式已过期。':'独守尚须面对一轮追兵。')],defeated:[],skipped:true};
   const result=resolveAction(opts,intent?.move);
   const actor=result.state.participants[opts.actorId];
+  if(actor&&result.state.alchemy)afterAlchemyAction(result.state,opts.actorId,opts.kind,!!result.skipped,
+    alchemyTools(result.state,result.logLines,result.defeated),result.logLines);
   if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
   if(actor && result.state.participants.B1?.miefa?.daomo)finishDaomoAction(result.state,actor,result.logLines);
   if(actor && result.state.participants.B1?.molian)
@@ -901,6 +929,32 @@ function molianImpact(b:BattleState,source:Combatant,target:Combatant,n:number,n
   if(target.curHp<=0){if(!defeated.includes(target.id))defeated.push(target.id);}
   else log.push(...fireBossPhases(b,target.id));
   return hit.lost;
+}
+
+function alchemyFireFactor(state:BattleState,id:string,element:string|null) {
+  return id==='B1' && element==='火' && state.alchemy?.fireResist ? .92 : 1;
+}
+
+// 炼金投掷物以无暴击普攻为锚点，命中仍统一处理领域、护盾、锁血、复活和首领阶段。
+function alchemyTools(state:BattleState,log:string[],defeated:string[]) {
+  const actor=state.participants.B1;
+  const block=state.initialState.B1;
+  return {
+    heal:(amount:number)=>addStat(actor,'healed',amount),
+    hit:(id:string,power:number,name:string)=>{
+      const target=state.participants[id], base=state.initialState[id];
+      if(!target||!base||!actor||!block)return;
+      const powerState=combatPower(state);
+      const attack=combatStats(actor,block,powerState).patk;
+      const defense=combatStats(target,base,powerState).pdef;
+      const result=damagePipeline({base:attack,atkTier:attack,defTier:defense,
+        duelSource:state.rules?block:undefined, strengthStacks:effStr(actor),
+        attackerWeak:hasWeak(actor),targetVulnerable:hasVuln(target),
+        dmgDealtPct:block.passive?.dmgDealtPct,dmgTakenPct:base.passive?.dmgTakenPct,
+        pierce:block.passive?.pierce,targetDefending:target.defending});
+      molianImpact(state,actor,target,result.dmg*power,name,false,log,defeated);
+    }
+  };
 }
 
 function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActions').MiefaMove): SettleOutcome {
@@ -1057,6 +1111,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       logLines.push(`${actorName} 挺身护住 ${state.initialState[tgt]?.name ?? tgt}，${duel ? '至下次行动前' : '本回合'}替其挡下来袭。`);
       return { state, logLines, actorName, defeated };
     }
+    if (opts.kind==='flee' && state.alchemy?.pursuit===actor.id) {
+      delete state.alchemy.pursuit;
+      logLines.push('死亡爪截住 '+actorName+'，本次撤退失败。');
+      return {state,logLines,actorName,defeated};
+    }
     if (duel && opts.kind === 'flee') {
       actor.left = true;
       if (opts.actorId === 'B1') {
@@ -1074,7 +1133,15 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       const inv = opts.actorId === 'B1' ? useItems.getState().items
         : opts.actorId.startsWith('MP_') ? (mpCombatItems[opts.actorId] ?? [])   // 联机来宾道具：房主从注册表读
         : (useNpc.getState().npcs[opts.actorId]?.items ?? []);
-      const item = inv.find((i: any) => i.id === opts.itemId || i.name === opts.itemId);
+      const item = inv.find((i: any) => i.id === opts.itemId) ?? inv.find((i: any) => i.name === opts.itemId);
+      if(item?.alchemy || alchemyCommand(opts.itemId)){
+        if(opts.actorId!=='B1'||!opts.itemId||(!alchemyCommand(opts.itemId)&&opts.itemId!==item?.id)){
+          logLines.push('本次无法动用该炼金作品。');
+          return {state,logLines,actorName,defeated,skipped:true};
+        }
+        const result=useAlchemyItem(state,opts.itemId,opts.targetIds,item,alchemyTools(state,logLines,defeated),logLines);
+        return {state,logLines,actorName,defeated,...result};
+      }
       if (!item || (item.quantity ?? 1) <= 0) { logLines.push(`${actorName} 没有可用的道具。`); return { state, logLines, actorName, defeated, skipped: true }; }
       const ie = inferItemEffect(item);
       // P0 锚定：道具平数值（品级×50/文本数字）在高阶 HP/EP 池前形同挠痒 → 伤害类以使用者攻击档、恢复类以目标上限设下限（与原文数值取大，尊重更大的 authored 值）
@@ -1097,7 +1164,17 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         if (tg.length === 0) tg = [opts.actorId];
         for (const tid of tg) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          if (ie.kind === 'heal') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * recovPct)); const before = tc.curHp; recoverLife(state,tc,amt,tb.maxHp); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`); addStat(actor, 'healed', tc.curHp - before); }
+          if (ie.kind === 'heal') {
+            const raw=Math.max(ie.amount,Math.round(tb.maxHp*recovPct));
+            const before=tc.curHp;
+            const dose=state.alchemy && /药剂|秘药|药液|原液|药水/.test(ie.name) ? potionRecovery(state,tid,raw) : undefined;
+            recoverLife(state,tc,dose?.amount??raw,tb.maxHp);
+            if(dose?.tolerant)logLines.push('药剂耐受，恢复减半。');
+            if(dose?.burnt)logLines.push('烈阳压制，药剂恢复减少 70%。');
+            if(state.alchemy&&dose&&tc.curHp>before)state.alchemy.tolerance[tid]=state.round+1;
+            logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`);
+            addStat(actor, 'healed',tc.curHp-before);
+          }
           else if (ie.kind === 'restoreEp') { const amt = Math.max(ie.amount, Math.round(tb.maxEp * recovPct)); const before = tc.curEp; tc.curEp = Math.min(tb.maxEp, tc.curEp + amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curEp - before} 点 EP。`); }
           else if (ie.kind === 'shield') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * Math.min(0.4, 0.05 + ie.grade * 0.015))); if (duel) tc.shieldUntil = opts.actorId; tc.curShield = Math.max(tc.curShield, amt); tc.maxShield = Math.max(tc.maxShield, amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 罩上 ${amt} 点护盾。`); }
           else if (ie.kind === 'buff') { applyCombatStatus(tc, { name: '力量', emoji: '💪', tone: 'buff', effect: '攻击提升', rounds: 3, mod: { strengthStacks: 3 }, toEnemy: false }, state.round); logLines.push(`${actorName} 用「${ie.name}」强化了 ${tb.name} 的攻击。`); }
@@ -1468,7 +1545,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       duelSource: duel ? actorBlock : undefined,
       base: power*(art?.ratio??1), atkTier, defTier,
       strengthStacks: effStr(actor) / parts, attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
-      chargeMult, envMult: env.mult * react.mult, resBoostMult: resBoostMult * (open ? 1.35 : 1) * (1 + boost * .5),
+      chargeMult, envMult: env.mult * react.mult * alchemyFireFactor(state,tc.id,elem), resBoostMult: resBoostMult * (open ? 1.35 : 1) * (1 + boost * .5),
       dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce,
       targetDefending: tc.defending,
       critChance: myPassive.critChance, critMult: myPassive.critMult, rng: opts.probe ? () => { rng(); return 1; } : rng,
@@ -1831,7 +1908,7 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
       const { dmg, critDmg } = damagePipeline({
         base: (e.mult ?? 0) * atkTier + (e.flat ?? 0), atkTier, defTier,
         strengthStacks: effStr(actor), attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
-        chargeMult, envMult: env.mult * react.mult, resBoostMult,
+        chargeMult, envMult: env.mult * react.mult * alchemyFireFactor(state,tc.id,elem), resBoostMult,
         dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce: Math.max(myPassive.pierce ?? 0, e.pierce ?? 0),
         targetDefending: tc.defending,
         critMult: myPassive.critMult,   // 不传 rng：预览不掷暴击，critDmg 单列
