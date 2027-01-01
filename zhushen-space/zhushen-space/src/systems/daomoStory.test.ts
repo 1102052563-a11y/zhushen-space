@@ -38,6 +38,9 @@ const witness=(ok=true)=>{
   expect(miefaStory(command).includes(tag),s().trial?.id).toBe(ok)
   const sign=daomoHandoff(s())
   if(sign&&ok){
+    const recall='我只回忆试炼「'+s().trial!.title+'」的实战记录，不交接。'
+    expect(miefaStory(recall)).not.toContain(sign)
+    expect(acceptMiefaStory(sign+'\n'+tag,turn,recall)).toBe(false)
     expect(miefaStory(command)).toContain(sign)
     expect(acceptMiefaStory('【安全区签收·空箱】\n'+tag,turn,command)).toBe(false)
     expect(acceptMiefaStory(tag,turn,command)).toBe(false)

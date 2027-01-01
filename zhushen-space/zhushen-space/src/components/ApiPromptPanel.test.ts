@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import ApiPromptPanel from './ApiPromptPanel';
 import type { NarrativeTiming } from '../systems/narrativeTiming';
+import type { ApiUsage } from '../systems/apiDebugLog';
 
-const fixture = vi.hoisted(() => ({ timing: undefined as NarrativeTiming | undefined }));
+const fixture = vi.hoisted(() => ({ timing: undefined as NarrativeTiming | undefined, usage: undefined as ApiUsage | undefined }));
 
 vi.mock('../systems/apiDebugLog', () => ({
   DEBUG_LOG_MIB: 16,
@@ -12,7 +13,7 @@ vi.mock('../systems/apiDebugLog', () => ({
     capturing: true,
     calls: [{
       id: 1, label: '📖 正文', ts: 0, pending: !fixture.timing, ok: !fixture.timing?.aborted,
-      timing: fixture.timing, messages: [{ role: 'user', content: '实发内容' }],
+      timing: fixture.timing, usage: fixture.usage, messages: [{ role: 'user', content: '实发内容' }],
       parts: [
         { role: 'info', label: '正文输入统计', content: '均衡\n预计节省 3000 tokens' },
         { role: 'info', label: '📊 概览', content: '其他调试信息' },
@@ -22,8 +23,9 @@ vi.mock('../systems/apiDebugLog', () => ({
   }),
 }));
 
-function renderPanel(timing?: NarrativeTiming) {
+function renderPanel(timing?: NarrativeTiming, usage?: ApiUsage) {
   fixture.timing = timing;
+  fixture.usage = usage;
   return renderToStaticMarkup(createElement(ApiPromptPanel, { onClose: vi.fn() })).replace(/<[^>]+>/g, '');
 }
 
@@ -69,4 +71,12 @@ it('中止时区分未观察到的事件与零毫秒', () => {
   expect(text).toContain('推理结束信号 —');
   expect(text).toContain('正文首字 —');
   expect(text).not.toContain('NaN');
+});
+
+it('按次显示上游用量与明细，区分零值和缺失值，不推算推理或缓存', () => {
+  const text = renderPanel(undefined, { prompt: 100, completion: 50, total: 170, cached: 75, reasoning: 20 });
+  expect(text).toContain('输入 100 · 输出 50 · 合计 170 · 缓存读取 75 · 推理 20');
+  const partial = renderPanel(undefined, { prompt: 42, cached: 0 });
+  expect(partial).toContain('输入 42 · 输出 — · 合计 — · 缓存读取 0 · 推理 —');
+  expect(renderPanel({ prepareMs: 0, totalMs: 20, attempts: 1, aborted: false })).toContain('接口未报告用量');
 });

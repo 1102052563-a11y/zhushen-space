@@ -218,7 +218,7 @@ export function recordDaomoBattle(s:MiefaState,r:MiefaBattleReport,world:string)
   receipt(label+' · 对 '+opened.enemy+' 开路，'+e.name+'通过，听到「'+e.signal+'」后本人'+exit.name+'撤出')
 }
 
-export function daomoNarrative(s:MiefaState,world:string,round:number):string {
+export function daomoNarrative(s:MiefaState,world:string,round:number,allowHandoff=true):string {
   const d=s.daomo
   if(!d||s.route!=='daomo')return ''
   const risk=s.corruption>=100?'仍由本人决断。不得伤害友军、自动消亡或代选终章。':
@@ -234,7 +234,7 @@ export function daomoNarrative(s:MiefaState,world:string,round:number):string {
   if(d.receipt&&d.receipt.token===s.trial?.token&&d.receipt.world===world){
     lines.push('本试炼已核实 '+d.receipt.fact+'。只核实后续交接，不能改写战果。')
     const handoff=daomoHandoff(s)
-    if(handoff)lines.push('仅在本人把登记的原对象全部交到安全区后，于通过标记前独立写一行'+handoff+'。代签、替身或漏交时两行均不写。')
+    if(allowHandoff&&handoff)lines.push('仅在本人把登记的原对象全部交到安全区后，于通过标记前独立写一行'+handoff+'。代签、替身或漏交时两行均不写。')
   }
   if(s.trial&&daomoBattleNeeded(s))lines.push('尚缺实战凭据，须由本人进入实际战斗，口述和演练不能通过。')
   return lines.join('\n')

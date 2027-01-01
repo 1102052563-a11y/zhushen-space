@@ -6,6 +6,16 @@ import { defaultStoryConfig, emptyStory } from './types';
 import { applySummary, nextSmall, nextLarge, recordTurn } from './summaryManager';
 
 describe('剧情记忆迁移与回退', () => {
+  it('旧设置默认按需加载内置规则，保留用户关闭选择且不受连续性或索引模式影响', () => {
+    expect(defaultStoryConfig.lazySystemPrompt).toBe(true);
+    expect(currentSettings({ narrativeMemory: {} })).toMatchObject({ storyConfig: { lazySystemPrompt: true } });
+    expect(readStoryConfig({ continuity: false, mode: 'off' }))
+      .toMatchObject({ continuity: false, mode: 'off', lazySystemPrompt: true });
+    expect(readStoryConfig({ lazySystemPrompt: 'false' }).lazySystemPrompt).toBe(true);
+    const old = { continuity: true, lightRecall: false, lazySystemPrompt: false, maxNpcs: 0 };
+    expect(currentSettings({ storyConfig: old })).toMatchObject({ storyConfig: old });
+  });
+
   it('保留旧事实的关键词，重复正文只保留一份，缺失的回合不能编造', () => {
     const raw = { turnCount:52, smallSummaries:['守门人归来','守门人归来','雨夜'],
       largeSummaries:['绿谷旧事'], narrativeFacts:[{id:'F_3',title:'信物',text:'一枚铜铃',keywords:['铜铃'],addedAt:190}],

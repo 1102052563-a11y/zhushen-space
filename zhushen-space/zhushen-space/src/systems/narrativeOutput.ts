@@ -1,3 +1,4 @@
+import { stripContinuityEcho } from './continuity/echo';
 import type { ChatMessage } from './chatMessage';
 import { stripLocalImages } from '../plugins/metheusRegex';
 import { extractDndChoices } from './dndChoices';
@@ -22,7 +23,7 @@ export interface NarrativeTarget {
 /** 在消费恢复检查点前校验回复。纯空白或只有已闭合的思考块都不能产生一轮结算。 */
 export function parseNarrativeReply(reply: string, mvu?: MvuSource, jointMvu = false) {
   if ((!mvu || mvuGuardMode() !== 'native') && isModelServiceError(reply)) throw Error(serviceErrorReason.story);
-  const { text, dndChoices } = extractDndChoices(stripLeakedThinking(reply), jointMvu);
+  const { text, dndChoices } = extractDndChoices(stripContinuityEcho(stripLeakedThinking(reply)), jointMvu);
   const story = mvu ? stripKillBlocks(stripPrivateBlocks(stripMvuUpdates(text))) : text;
   if (!story?.trim()) throw new Error('模型未返回正文内容，请重试。');
   if (mvu ? mvuGuardMode() !== 'native' && isMvuStoryRefusal(story) : isModelDisclaimer(story)) {
@@ -45,7 +46,7 @@ function stripPrivateBlocks(text: string) {
 
 /** 联机草稿、停止时的部分正文只生成显示文本，不碰正式回合的变量、掉落和重放缓存。 */
 export function displayNarrative(text: string, filter: NarrativeFilter) {
-  return stripPrivateBlocks(filter(stripLocalImages(stripKillBlocks(extractDndChoices(text).text)), 'display'));
+  return stripPrivateBlocks(filter(stripLocalImages(stripKillBlocks(extractDndChoices(stripContinuityEcho(text, true)).text)), 'display'));
 }
 
 /** 状态指令只交给 commit 一次。历史保留美化前的正文，演化仍需读取体力与世界数据。 */

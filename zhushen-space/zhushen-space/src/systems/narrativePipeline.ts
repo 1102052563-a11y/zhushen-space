@@ -163,12 +163,13 @@ export function createNarrativePipeline<View extends { promptHistory: Recall['pr
       mvu ? { separate: !!routes?.update } : undefined);
     if (signal.aborted) return;
     const plan = planNarrative({
-      sources, settings: _ssNarr, userText, preset, opts, narrateOnly, signal,
+      sources, settings: _ssNarr, userText, preset, opts, narrateOnly, signal, separateMvu: !!routes?.update,
       buildPresetMessages: mvu ? (p, info, input, budget) => buildPresetMessages(p, info, input, budget, true) : buildPresetMessages,
     });
     if (signal.aborted) return;
     const recall = await recallNarrative({
       userText: opts.recallInput ?? userText, historyLimit, allHistory, promptHistory, signal, budget: plan.budget,
+      completedTurn: Math.max(0,turnCountRef.current - (narrateOnly ? 0 : 1)),
       recalling: setNmRecalling,
       notice(text, duration = 8000) {
         if (signal.aborted) return;
@@ -196,7 +197,8 @@ export function createNarrativePipeline<View extends { promptHistory: Recall['pr
       const processed = await pluginNarrativeMessages(original, opts, signal);
       const recent = mvu ? (lastNarrativeRef.current ?? '').slice(-3500) + ' ' + Array.from(recall.npcIds ?? []).join(' ') : '';
       const prepared = mvu ? insertMvuPrompt(processed, userText, !!routes?.update, sources.mvuWorld, recent) : processed;
-      const { story: rawStory, mvuUpdate, mvuWorld, mvuOriginal } = splitMvuRequest(prepared, userText, routes?.update, recent);
+      const { story: rawStory, mvuUpdate, mvuWorld, mvuOriginal } = splitMvuRequest(prepared, userText, routes?.update, recent,
+        plan.focus?.itemIndex === true && processed === original);
       if (signal.aborted || !currentPublication()) throw new DOMException('已取消', 'AbortError');
       const story = mvu && mvuOriginal?.actionData && processed === original
         ? referenceMvuAppearance(rawStory, context.mvuCore) : rawStory;

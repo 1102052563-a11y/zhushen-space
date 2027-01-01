@@ -1,3 +1,5 @@
+import { missingRecallBody, recallOnly } from './continuity/recallEffort';
+import { useCombat } from '../store/combatStore';
 import { receivedGeneration, reportGenerationFailure, reportGenerationReview } from './generationDiagnostics';
 import { isDesktop } from '../platform';
 import { pluginStoryPort } from '../plugins/host';
@@ -17,6 +19,7 @@ import { updatePreview } from './narrativeStream';
 import { readingChoices } from './readingChoices';
 import { dndStreamText } from './dndChoices';
 import type { NarrativeTimer } from './narrativeTiming';
+import { stripContinuityEcho } from './continuity/echo';
 import { splitThinkStream, stripLeakedThinking } from './stateApply';
 import { markStreamPreview } from './streamPreview';
 import { stripMvuUpdates } from './mvu/protocol';
@@ -149,7 +152,13 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     const jointMvu = !!mvu && !request.mvuUpdate;
     const forDisplay = (text: string) => mvu ? stripMvuUpdates(text) : text;
     const allowImages = captureBackground(signal);
+    const { storyConfig, forceNarrativeThinking, skipNarrativeThinking } = useSettings.getState();
+    const lightRecall = promptTask==='narrative' && !jointMvu && !openThink && solo() &&
+      !forceNarrativeThinking && !skipNarrativeThinking && storyConfig?.mode !== 'off' &&
+      storyConfig?.continuity !== false && storyConfig?.lightRecall !== false &&
+      recallOnly(action) && !useCombat.getState().battle.active;
     const options: Parameters<typeof sendNarrativeRequest>[0] = {
+      lightRecall,
       apiChain, preset, outMessages, useStream, signal, timing, task,
       storyPort: !narrateOnly && solo() ? () => current() && solo() ? pluginStoryPort() : undefined : undefined,
       promptProfile: useSettings.getState().promptProfile,
@@ -183,7 +192,8 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       let updating = false;
       preview = text => {
         if (signal.aborted || !current()) return;
-        const { visible: prose, think } = splitThinkStream(forDisplay(text), openThink);
+        const { visible: draft, think } = splitThinkStream(forDisplay(text), openThink);
+        const prose = draft && stripContinuityEcho(draft, true);
         // 流式分片可停在标签内部，展示层暂时隐藏未完成的提示词，完整回复保持原样。
         const shownProse = prose && prose.includes('local_img') && metheusActive()
           ? stripLocalImages(prose).replace(/(?:<local_img>|【local_img】)[\s\S]*$/, '') : prose;
@@ -223,7 +233,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     }, {
       check: checkCancelled, phase: setNarrativePhase,
       visible: text => {
-        const prose = splitThinkStream(forDisplay(text), openThink).visible ?? '';
+        const prose = stripContinuityEcho(splitThinkStream(forDisplay(text), openThink).visible ?? '', true);
         // The recovery preview and continuation now begin with the visible prose.
         if (prose) openThink = false;
         return prose;
@@ -249,6 +259,18 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       return;
     }
 
+    if (lightRecall && (preset?.n ?? 1)===1 && transport.protocol==='openai' &&
+        /(?:^|[\]/:])gemini-4-hydrogen(?:-c)?$/i.test(transport.model) && missingRecallBody(reply, usage?.textOutput)) {
+      // The stream reserves a row before any data arrives. The action already owns
+      // this turn number. Keep the action and its checkpoint, discard its draft only.
+      if (checkpoint) {
+        setMessages(rows => current() && isNarrativeDraft(rows.at(-1),checkpoint.meta)
+          ? rows.slice(0,-1) : rows);
+      } else provisionalId = streamId;
+      const note = '接口报告的正文用量与实际收到的短回复不符。已保留玩家输入，未发起变量更新或自动重试。';
+      apiDebugLog.finish(narrLogId, '', false, note, {model:transport.model,usage});
+      throw Error(note);
+    }
     if (reply.trim()) details.reply = reply;
     // 有的中转在思考标签内直接结束流，没有抛出连接错误。仅检查显式标签，兼容忽略预填的模型。
     if (/^\s*<(?:think|thinking|thought)\b[^>]*>/i.test(reply) && !splitThinkStream(reply, false).visible) {

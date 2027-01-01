@@ -14,7 +14,7 @@ import { apiLogFailure, apiLogHost } from './apiLog';
 import { WebCitations, type SourceNote } from './webCitations';
 import { applyOmitParams, buildProtocolRequest, protocolOf, keysOf, extractStreamDelta, extractStreamReasoning, extractOnceContent, type ApiProtocol } from './apiUrl';   // 地址归一化+参数排除+三协议构造/解析+多Key
 import { acquireApiSlot } from './apiThrottle';
-import { apiDebugLog, autoApiLabel, normApiUsage, type ApiUsage } from './apiDebugLog';
+import { apiDebugLog, autoApiLabel, responseUsage, type ApiUsage } from './apiDebugLog';
 import { reportConsistency } from './evoGuard';
 import { expandPromptText, makePromptExpandCtx } from './promptExpand';   // 统一展开：条件模板(<if var/cond>) → ST 宏
 import { hasPromptConditions } from './promptConditions';
@@ -580,10 +580,7 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireCo
           stream.errorPayload = text;
           return;
         }
-        if (collector && data?.usage) {
-          const usage = normApiUsage(data.usage);
-          if (usage) collector.usage = usage;
-        }
+        if (collector) collector.usage = responseUsage(data, collector.usage);
         const choice = data?.choices?.[0];
         if (explicitBlank(choice?.delta) || explicitBlank(choice?.message) ||
             (collector?.detectEmptyStream && (choice?.delta || choice?.message || data?.choices?.length === 0))) stream.emptyChoice = true;
@@ -648,7 +645,7 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
   if (data) {
     uCol?.sources?.consume(data);
     if (uCol) uCol.finish = finishReason(data);
-    if (uCol) { const u = normApiUsage(data.usage); if (u) uCol.usage = u; }
+    if (uCol) uCol.usage = responseUsage(data, uCol.usage);
     if (data.error) throwUpstream(typeof data.error === 'string' ? { message: data.error } : data.error, status);
     if (uCol?.detectEmptyStream && data.code && data.message) throwUpstream(data, status);
     const ch = data.choices?.[0] ?? {};

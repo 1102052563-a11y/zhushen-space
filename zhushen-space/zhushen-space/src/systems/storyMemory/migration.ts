@@ -10,7 +10,7 @@ const num = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && 
 
 export function readStoryConfig(raw: unknown): StoryConfig {
   const data = fields(raw), cfg = { ...defaultStoryConfig };
-  for (const key of ['autoSummary', 'trackThreads', 'remindThreads'] as const) {
+  for (const key of ['continuity', 'lightRecall', 'lazySystemPrompt', 'autoSummary', 'trackThreads', 'remindThreads'] as const) {
     if (typeof data[key] === 'boolean') cfg[key] = data[key];
   }
   const mode = data.mode;

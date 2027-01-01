@@ -1,3 +1,4 @@
+import { storyItemIndex } from './storyItemIndex';
 import { battleView } from './battleView';
 import { useCombat } from '../../store/combatStore';
 import { useSettings } from '../../store/settingsStore';
@@ -77,7 +78,7 @@ function fieldView(base: Row, policy: MvuContext, input: string, story: string) 
 }
 
 export function projectMvuContext(base: Base, input: string, story: string, phase: Phase,
-  policy = captureContext(base.data), { json = false, restoreRules = false, preparedBody = '' } = {}) {
+  policy = captureContext(base.data), { json = false, restoreRules = false, preparedBody = '', itemIndex = false } = {}) {
   const opening = isMvuOpening(base.data, input);
   const { turn } = policy;
   const budget = opening ? 0 : policy.budget;
@@ -133,9 +134,27 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
     }
     if (guide.sceneRules) prompt = buildMvuPrompt(data, guide.sceneRules, { ...output, current: selectedYaml });
   }
+  // Project the already selected view, never the original backpack. The snapshot,
+  // separate updater, variable macros and combat presentation retain their own view.
+  // fullTurns protects the actual variable updater. Its independent writing
+  // reference can still use the story switch. Respect an explicit full/off setting.
+  let indexed = false;
+  if (itemIndex && phase === '正文参考' && !opening && turn > 1 && policy.options.enabled &&
+      policy.options.mode !== 'full' && !battle && !policy.participants && !story && !json &&
+      !Object.values(object(data.在场NPC)).some(row => object(row).战斗中 === true)) {
+    const index = storyItemIndex(data, input, policy.recent);
+    if (index !== data) {
+      const candidate = buildMvuPrompt(index, guide.sceneRules ?? guide.rules, output);
+      if (portion(candidate, phase).length < portion(prompt, phase).length) {
+        data = index;
+        indexed = true;
+        prompt = candidate;
+      }
+    }
+  }
   const sent = portion(prompt, phase);
   const stats: MvuContextStats = {
-    turn, phase, full: !budget, budget, original, sent: sent.length, sleeping, awakened, sections: breakdown(sent),
+    turn, phase, full: !budget && !indexed, budget, original, sent: sent.length, sleeping, awakened, sections: breakdown(sent),
     ...(guide.sceneMode ? { sceneMode: guide.sceneMode } : {}),
     ...(battle ? { battle: battle.stats } : {}),
     ...(retained ? { retained } : {}),

@@ -354,6 +354,33 @@ it('C5 迟到的旧回复不能释放新任务的阶段和暂停锁', async () =
   expect(session.publish).not.toHaveBeenCalled();
 });
 
+it.each([false,true])('回忆上游报告量与正文严重不符时，撤销异常预览、保留输入且不再发起 MVU，检查点=%s',async retry=>{
+  const settings=useSettings.getState();
+  const {request,session,read,run,finish,discard}=setup(retry);
+  const ep={...settings.api,baseUrl:'variable',apiKey:'mock'};
+  const action='只回忆，不发生交易。';
+  const split=splitMvuRequest(insertMvuPrompt([{role:'system',content:'冒险'},{role:'user',content:action}],action,true),action,[ep]);
+  Object.assign(request,{mvu:true,mvuInput:action,mvuOriginal:split.mvuOriginal,outMessages:split.story,mvuUpdate:split.mvuUpdate});
+  const send=vi.mocked(transport.sendNarrativeRequest);
+  send.mockResolvedValueOnce({response:new Response('data'),protocol:'openai',model:'[aistudio]gemini-4-hydrogen'});
+  const rows=session.rows();
+  const variable=vi.spyOn(api,'apiChatFallback');
+  read.mockImplementationOnce(async (_t,{preview})=>{
+    const reply='空'.repeat(28);preview?.(reply);
+    return {raw:reply,reply,aborted:false,usage:{textOutput:3023,completion:8120,reasoning:5097}};
+  });
+  try {
+    useSettings.setState({forceNarrativeThinking:false,skipNarrativeThinking:false,storyConfig:{...settings.storyConfig,mode:'local',continuity:true,lightRecall:true}});
+    await expect(run()).rejects.toThrow('实际收到的短回复');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(session.rows()).toEqual(rows);
+    expect(session.publish).not.toHaveBeenCalled();
+    expect(variable).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();expect(discard).not.toHaveBeenCalled();
+    expect(session.pendingId()).toBe(retry?'retry':undefined);
+  } finally {useSettings.setState(settings,true);}
+});
+
 it('C5 非流式独立更新在正文可读后取消，丢弃未提交临时楼层', async () => {
   const { request, session, read, run } = setup();
   const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'mock' };

@@ -8,7 +8,11 @@ import type { NarrativeTiming } from './narrativeTiming';
    命中接口（模型/host/第几条 fallback 成功）。开发者面板按 label 分选项卡浏览 + 按 label 聚合消耗排行。
    按条数和文本量保留最近的完整调用。 */
 
-export interface ApiUsage { prompt?: number; completion?: number; total?: number }
+export interface ApiUsage {
+  prompt?: number; completion?: number; total?: number;
+  // 接口返回的明细，可能已包含在输入、输出或总计中，不能重复相加。
+  cached?: number; reasoning?: number; textOutput?: number;
+}
 
 export interface ApiCallLog {
   id: number;
@@ -119,17 +123,32 @@ export const apiDebugLog = {
   finish: (id: number, response: string, ok: boolean, error?: string, meta?: ApiCallMeta) => useApiDebugLog.getState().finish(id, response, ok, error, meta),
 };
 
-/** 归一化上游 usage（字段名各家不一，只认数字）。返回 undefined=没有任何可用字段。 */
-export function normApiUsage(u: any): ApiUsage | undefined {
-  if (!u || typeof u !== 'object') return undefined;
-  const n = (x: unknown) => (typeof x === 'number' && isFinite(x) && x >= 0 ? x : undefined);
-  const out: ApiUsage = {
-    prompt: n(u.prompt_tokens ?? u.input_tokens ?? u.promptTokenCount),
-    completion: n(u.completion_tokens ?? u.output_tokens ?? u.candidatesTokenCount),
-    total: n(u.total_tokens ?? u.totalTokenCount),
-  };
-  if (out.total === undefined && out.prompt !== undefined && out.completion !== undefined) out.total = out.prompt + out.completion;
-  return out.prompt !== undefined || out.completion !== undefined || out.total !== undefined ? out : undefined;
+const count = (...values: unknown[]) => values.find((v): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
+
+/** 各协议按字段读取累计快照。只保留计数，不复制原始回包或推理文本。 */
+export function normApiUsage(u: any, previous?: ApiUsage): ApiUsage | undefined {
+  if (!u || typeof u !== 'object') return previous;
+  const prompt = count(u.prompt_tokens, u.input_tokens, u.promptTokenCount) ?? previous?.prompt;
+  const completion = count(u.completion_tokens, u.output_tokens, u.candidatesTokenCount) ?? previous?.completion;
+  const cached = count(u.prompt_tokens_details?.cached_tokens, u.input_tokens_details?.cached_tokens,
+    u.prompt_cache_hit_tokens, u.cache_read_input_tokens, u.cachedContentTokenCount, u.cached_tokens) ?? previous?.cached;
+  const textOutput = count(u.completion_tokens_details?.text_tokens, u.output_tokens_details?.text_tokens) ?? previous?.textOutput;
+  const reasoning = count(u.completion_tokens_details?.reasoning_tokens, u.output_tokens_details?.reasoning_tokens,
+    u.reasoning_tokens, u.thoughtsTokenCount) ?? previous?.reasoning;
+  // 只有计数发生更新时，原有的合计才会过时。补发明细不能覆盖上游独立报告的总数。
+  const updated = (previous?.prompt !== undefined && previous.prompt !== prompt)
+    || (previous?.completion !== undefined && previous.completion !== completion);
+  const total = count(u.total_tokens, u.totalTokenCount) ?? (updated ? undefined : previous?.total)
+    ?? (prompt !== undefined && completion !== undefined ? prompt + completion : undefined);
+  if (prompt === undefined && completion === undefined && total === undefined &&
+      cached === undefined && reasoning === undefined && textOutput === undefined) return undefined;
+  return { prompt, completion, total, ...(cached !== undefined && { cached }), ...(reasoning !== undefined && { reasoning }),
+    ...(textOutput !== undefined && { textOutput }) };
+}
+
+export function responseUsage(data: any, previous?: ApiUsage) {
+  return normApiUsage(data?.usage ?? data?.message?.usage ?? data?.usageMetadata, previous);
 }
 
 /** 调用方没给 label 时，从消息里自动推断一个短标签（取首条 system 的首个非空行前若干字），

@@ -52,7 +52,7 @@ export function mvuRoutes(separate: boolean, text: ApiConfig[]) {
 }
 
 // 恢复时从原始消息还原调用方式和变量，不把密钥、地址等配置写入检查点。
-export function splitMvuRequest(messages: PromptMessage[], input: string, apiChain?: ApiConfig[], recent = '') {
+export function splitMvuRequest(messages: PromptMessage[], input: string, apiChain?: ApiConfig[], recent = '', itemIndex = false) {
   const original = findMvuPrompt(messages);
   const index = original ? messages.map(m => m.role === 'system' ? m.content : '').lastIndexOf(original) + 1 : -1;
   const next = messages[index];
@@ -67,7 +67,7 @@ export function splitMvuRequest(messages: PromptMessage[], input: string, apiCha
     ? macro : undefined;
   const context = cached?.policy ?? captureContext(base.data, recent);
   const baseline = { data: base.data, rules: base.rules, context };
-  const { prompt: visible, data } = forModel(prompt, baseline, input, '', phase, {}, cached?.view);
+  const { prompt: visible, data } = forModel(prompt, baseline, input, '', phase, { itemIndex }, cached?.view);
   const sent = visible === original ? clean : clean.map((m, i) =>
     i === index - 1 ? { ...m, content: visible } : m);
   const story = apiChain ? mvuStoryMessages(sent, visible) : sent;
@@ -80,12 +80,12 @@ export function splitMvuRequest(messages: PromptMessage[], input: string, apiCha
 }
 
 function forModel(original: string, base: MvuBaseline, input: string, story: string,
-  phase: Parameters<typeof projectMvuContext>[3], { json = false, restoreRules = false } = {},
+  phase: Parameters<typeof projectMvuContext>[3], { json = false, restoreRules = false, itemIndex = false } = {},
   cached?: ReturnType<typeof projectMvuContext>) {
   const offset = original.indexOf('---\n<status_current_variable>');
   const header = original.slice(0, offset);
   const preparedBody = phase === '随正文' || phase === '正文参考' ? original.slice(offset) : '';
-  const view = cached ?? projectMvuContext(base, input, story, phase, base.context, { json, restoreRules, preparedBody });
+  const view = cached ?? projectMvuContext(base, input, story, phase, base.context, { json, restoreRules, preparedBody, itemIndex });
   if (phase === '随正文' || phase === '正文参考') recordMvuContext(view.stats);
   return { prompt: (json ? header.replace('UpdateVariable 块', 'JSON 对象') : header) + view.prompt,
     data: view.data, stats: view.stats };

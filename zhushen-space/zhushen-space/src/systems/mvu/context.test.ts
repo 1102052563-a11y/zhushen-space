@@ -47,6 +47,37 @@ afterEach(() => {
   useMvuContextStats.setState({ latest: undefined });
 });
 
+
+it('正文按需索引不改变独立更新快照、穿戴、人物、联合请求、开局与现有战斗投影', () => {
+  settings.setMvuContext({ itemDetail: 60, maxChars: 100000 });
+  const input='只回忆上次遇见向导时的事情，不行动。';
+  const make=()=>insertMvuPrompt([{ role:'system', content:'正文' },{ role:'user',content:input }],input,true);
+  const prepared=make();
+  const full=splitMvuRequest(prepared,input,[ep]);
+  const small=splitMvuRequest(prepared,input,[ep],'',true);
+  expect(small.mvuUpdate).toEqual(full.mvuUpdate);
+  expect(small.mvuOriginal).toEqual(full.mvuOriginal);
+  expect(JSON.stringify(small.story)).toContain('雪药159');
+  expect(JSON.stringify(full.story)).toContain('药性59专属效果');
+  expect(JSON.stringify(small.story)).not.toContain('药性59专属效果');
+  expect(JSON.stringify(small.story)).toContain('向导');
+  expect(splitMvuRequest(prepared,input,[ep]).story).toEqual(full.story);
+  const snapshot=buildMvuSnapshot(input);
+  const policy=captureContext(snapshot.data);
+  for(const phase of ['随正文','独立更新','重算'] as const) {
+    expect(projectMvuContext(snapshot,input,'',phase,policy,{itemIndex:true}))
+      .toEqual(projectMvuContext(snapshot,input,'',phase,policy));
+  }
+  const early={...policy,turn:72,budget:0,options:{...policy.options,fullTurns:100}};
+  expect(projectMvuContext(snapshot,input,'','正文参考',early,{itemIndex:true}).prompt).not.toContain('药性59专属效果');
+  expect(projectMvuContext(snapshot,input,'','独立更新',early,{itemIndex:true}).prompt).toContain('药性59专属效果');
+  for(const protectedPolicy of [{...early,turn:1},{...early,options:{...early.options,mode:'full' as const}},
+      {...early,options:{...early.options,enabled:false}},{...policy,participants:['C1']}]){
+    expect(projectMvuContext(snapshot,input,'','正文参考',protectedPolicy,{itemIndex:true}))
+      .toEqual(projectMvuContext(snapshot,input,'','正文参考',protectedPolicy));
+  }
+});
+
 it('第5回合保留完整变量，预览按下一回合，第6回合开始缩减，完整模式、关闭和改阈值可逆', () => {
   // 隔离旧预算行为。主角空白字段筛选从第 1 回合起独立生效。
   settings.setMvuContext({ compactHeroFields: false });

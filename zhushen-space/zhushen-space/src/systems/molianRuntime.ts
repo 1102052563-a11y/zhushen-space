@@ -1,3 +1,4 @@
+import { currentProgressAction } from './continuity/progressAction'
 import { acquiredMolian, activeMolianTree, skillTreeProgress, switchMolianRoute, updateMolian, useSkillTree } from '../store/skillTreeStore'
 import { usePlayer } from '../store/playerStore'
 import { useCharacters } from '../store/characterStore'
@@ -118,8 +119,11 @@ export function molianDesk(){
 }
 
 const trialMark=(token:string)=>'【魔镰试炼通过·'+token+'】'
-const relevant=(input:string,t:NonNullable<MolianState['trial']>)=>!input.includes(t.token)&&!input.includes('试炼通过·')&&
-  (input.includes(t.title)||/(进行|接受|继续|开始|尝试|参加|练习|完成|推进|挑战|执行).{0,24}(?:试炼|魔镰委托|攀行录)/.test(input))
+const relevant=(input:string,t:NonNullable<MolianState['trial']>)=>{
+  if(input.includes(t.token)||input.includes('试炼通过·'))return false
+  const action=currentProgressAction(input)
+  return !!action&&(action.includes(t.title)||/(进行|接受|继续|开始|尝试|参加|练习|完成|推进|挑战|执行).{0,24}(?:试炼|魔镰委托|攀行录)/.test(action))
+}
 
 export function runMolianAction(id:string,revision:number,confirmed=false){
   return runStateTransaction('技能树学习',()=>{

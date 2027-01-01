@@ -270,3 +270,12 @@ it('后续只提示正文涉及的主角缺项，其他人的职业和补丁文�
   expect(mvuReceipt(before, before, data, '「可你肩膀薄，做精巧活计出身的？」你没有回答。')).toBeUndefined();
   expect(mvuReceipt(before, before, data, '你是做精巧活计出身的。')?.gaps).toEqual(['主角 · 背景']);
 });
+
+it.each(['1. **直接补录背景设定**：明确写出你希望确立的上次交易。', '2、补录背景事实：说明你希望确立的组队缘由。'])('备选操作不代表主角已补充身世 %s', option => {
+  const before = captureTurnValues();
+  const after = { ...before, profile: { ...before.profile, background: '【开局设定】过去的事' } };
+  const data = { 主角档案: { 背景: after.profile.background } };
+  expect(mvuReceipt(before, after, data, option)?.gaps ?? []).toEqual([]);
+  const confirmed = '你出身于港口的制图世家。\n' + option;
+  expect(mvuReceipt(before, after, data, confirmed)?.gaps).toEqual(['主角 · 背景（仅创角摘要）']);
+});

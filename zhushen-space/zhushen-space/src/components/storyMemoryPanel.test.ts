@@ -88,3 +88,19 @@ it('记忆设置从持久化配置读取五个独立上限，零值允许保留'
   expect(html).toContain('索引不调用 AI');
   expect(html.match(/value="0"/g)).toHaveLength(2);
 });
+
+it('系统提示词开关独立于长档连续性和索引模式，切换后保留人物与伏笔设置', () => {
+  const set = useSettings.getState().setStoryConfig;
+  const toggle = () => render(createElement(StoryMemorySettings)).match(/系统提示词按需加载<\/span><input[^>]*>/)?.[0];
+  set({ continuity: false, mode: 'off', maxNpcs: 4, trackThreads: true });
+  expect(toggle()).toContain('checked=""');
+  expect(render(createElement(StoryMemorySettings))).toContain('关闭后恢复原有提示词');
+  set({ lazySystemPrompt: false });
+  expect(toggle()).toContain('role="switch"');
+  expect(toggle()).not.toContain('checked');
+  expect(useSettings.getState().storyConfig).toMatchObject({
+    continuity: false, mode: 'off', maxNpcs: 4, trackThreads: true, lazySystemPrompt: false,
+  });
+  set({ continuity: true, mode: 'auto' });
+  expect(toggle()).not.toContain('checked');
+});

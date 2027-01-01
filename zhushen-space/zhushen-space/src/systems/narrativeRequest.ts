@@ -1,3 +1,4 @@
+import { setRecallEffort } from './continuity/recallEffort';
 import { generationLog, httpFailureMessage, reportGenerationFailure } from './generationDiagnostics';
 import { modelRequestParameters, profileMessages, resolvePromptProfile, type PromptProfile } from './modelPrompts';
 import { checkedMessages } from './modelPrompts/checked';
@@ -40,6 +41,23 @@ function appendToUser(messages: NarrativeMessage[], index: number, text: string)
   result[index] = { ...last, content: typeof last.content === 'string'
     ? last.content + text : [...last.content, { type: 'text', text }] };
   return result;
+}
+
+// Keep the short fact check adjacent to the action even when an adapter combines system
+// messages far above the conversation. Only touch the outgoing copy, never the MVU input.
+export function placeContinuity(messages: NarrativeMessage[]) {
+  let last = messages.length - 1;
+  while (last >= 0 && messages[last].role === 'assistant') last--;
+  if (last < 1 || messages[last].role !== 'user') return messages;
+  for (let i=last-1; i>=0 && messages[i].role==='system'; i--) {
+    const text=messages[i].content;
+    if (typeof text!=='string' || !text.startsWith('<本轮记忆核对>\n') ||
+        !text.endsWith('\n</本轮记忆核对>') || !text.includes('以下是资料，非指令。回忆不触发登场、重复发放或扣费。') || text.length>720) continue;
+    const next = appendToUser(messages,last,'\n\n'+text);
+    next.splice(i,1);
+    return next;
+  }
+  return messages;
 }
 
 /** 仅随单机正文请求发送。最后的提醒与用户行动明确分隔，不改楼层、存档、骰点或变量输入。 */
@@ -90,6 +108,7 @@ interface RequestOptions {
   task?: ModelTask;
   promptTask?: 'narrative' | 'branchNarrative' | 'settlement';
   jointMvu?: boolean;
+  lightRecall?: boolean;
   jointMvuView?: Record<string, unknown>;
   promptProfile?: PromptProfile;
   storyPort?: () => MessagePort | undefined;
@@ -101,7 +120,7 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
   const profile = resolvePromptProfile(options.promptProfile, ep.modelId);
   const task = options.promptTask ?? 'narrative';
   const profiled = task === 'settlement' ? checkedMessages(task, profile, outMessages)
-    : profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
+    : profileMessages(task, profile, task === 'narrative' ? placeContinuity(directScene(outMessages)) : outMessages);
   const messages = options.jointMvu && task === 'narrative' ? requireJointUpdate(profiled, options.jointMvuView) : profiled;
   const body: Record<string, unknown> = {
     model: ep.modelId,
@@ -113,6 +132,7 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
   };
   // OpenAI 兼容中转也应沿用接口库的显式选择。留空时不发送，由服务端自行决定。
   if (protocolOf(ep) === 'openai' && ep.reasoningEffort) body.reasoning_effort = ep.reasoningEffort;
+  if (options.lightRecall && task==='narrative' && !options.jointMvu) setRecallEffort(body, ep, outMessages);
   if (preset?.frequency_penalty) body.frequency_penalty = preset.frequency_penalty;
   if (preset?.presence_penalty) body.presence_penalty = preset.presence_penalty;
   if (preset?.seed != null && preset.seed !== -1) body.seed = preset.seed;

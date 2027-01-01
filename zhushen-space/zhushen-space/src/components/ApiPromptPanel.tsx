@@ -100,8 +100,13 @@ export default function ApiPromptPanel({ onClose }: { onClose: () => void }) {
                   )}
                   <span>
                     入{fmtK(cur.charsIn ?? 0)}字{cur.charsOut != null ? ` / 出${fmtK(cur.charsOut)}字` : ''}
-                    {cur.usage ? ` · tokens ${cur.usage.prompt ?? '?'}+${cur.usage.completion ?? '?'}=${cur.usage.total ?? '?'}` : ''}
                   </span>
+                  {cur.usage ? (
+                    <span className="break-words" title="缓存读取和推理只列明细，不另加到合计。横线表示接口未报告。">
+                      {`用量（tokens） · 输入 ${cur.usage.prompt ?? '—'} · 输出 ${cur.usage.completion ?? '—'} · 合计 ${cur.usage.total ?? '—'}`}
+                      {` · 缓存读取 ${cur.usage.cached ?? '—'} · 推理 ${cur.usage.reasoning ?? '—'}`}
+                    </span>
+                  ) : !cur.pending && <span>接口未报告用量</span>}
                   {/* 正文有结构化分段时给个切换：结构化 ⇄ 原始消息（实际发给模型的消息数组，一条不漏）。其他调用只有原始消息。 */}
                   {cur.parts ? (
                     <span className="inline-flex rounded border border-edge overflow-hidden ml-auto text-[10px]">

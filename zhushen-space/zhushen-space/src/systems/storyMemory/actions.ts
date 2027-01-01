@@ -1,3 +1,4 @@
+import { markCore } from '../continuity/core';
 import { textHash } from '../turnFingerprint';
 import { useMisc } from '../../store/miscStore';
 import { useSettings } from '../../store/settingsStore';
@@ -178,6 +179,11 @@ export async function closeStoryWorld() {
   const cfg = useSettings.getState().storyConfig, m = data();
   if (!cfg.autoSummary || !m.pending.length || m.error) return;
   await summarizeNow();
+}
+
+export function pinStory(id: string, pinned: boolean) {
+  const memory = data();
+  put({ ...memory, small: markCore(memory.small, id, pinned), large: markCore(memory.large, id, pinned) });
 }
 
 export function editStory(id:string, patch:Pick<StorySummary,'title'|'text'> & Partial<Pick<StorySummary,'characters'|'items'>>) {

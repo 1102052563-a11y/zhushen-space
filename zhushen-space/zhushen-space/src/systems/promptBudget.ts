@@ -121,7 +121,7 @@ export class NarrativeBudget {
   readonly scene: LeanScene;
   private savings = new Map<string, number>();
   private labels = new Map<Message, string>();
-  constructor(scene: LeanScene) {
+  constructor(scene: LeanScene, private readonly focusedStory = false) {
     this.scene = scene;
     this.active = usesBudget(scene);
   }
@@ -156,7 +156,18 @@ export class NarrativeBudget {
     return false;
   }
   rule(tag: string, body: string, custom = false) {
-    if (!this.active || custom) return body;
+    if (custom) return body;
+    // Only built-in frontend rules. Do not switch budget modes, trim recall,
+    // change preset blocks, or remove story/identity and continuity constraints.
+    if (this.focusedStory && (tag === '战斗技能与数值' || tag === '属性战力量化表' ||
+        tag === '击杀阶位上限' || tag === '属性点真相' || tag === '强化设施不叙述')) {
+      const short = shortRules[tag];
+      if (short && short.length < body.length) {
+        this.record('前端规则', body.length - short.length);
+        return short;
+      }
+    }
+    if (!this.active) return body;
     // 生成总纲仍按原始输入触发。沉浸档只撤回已被场景识别排除的否定动作，交战、接续或复合行动保留全文。
     if (this.scene.mode === 'immersive') {
       if (tag !== '装备生成总纲' || !canLean(this.scene)) return body;

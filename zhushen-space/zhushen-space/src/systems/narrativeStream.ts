@@ -3,20 +3,12 @@ import { extractStreamDelta, type ApiProtocol } from './apiUrl';
 import { collapseRunaway } from './collapseRunaway';
 import { readStreamLines } from './streamLines';
 
-import { normApiUsage, type ApiUsage } from './apiDebugLog';
+import { responseUsage as narrativeUsage, type ApiUsage } from './apiDebugLog';
 import type { NarrativeTimer } from './narrativeTiming';
 
 const PREVIEW_MS = 100;
 
-/** 兼容一次性响应、仅含 usage 的流末包，以及分开发送输入和输出计数的事件。 */
-export function narrativeUsage(data: any, previous?: ApiUsage): ApiUsage | undefined {
-  const next = normApiUsage(data?.usage ?? data?.message?.usage ?? data?.usageMetadata);
-  if (!next) return previous;
-  const prompt = next.prompt ?? previous?.prompt;
-  const completion = next.completion ?? previous?.completion;
-  const total = next.total ?? (prompt !== undefined && completion !== undefined ? prompt + completion : undefined);
-  return { prompt, completion, total };
-}
+export { narrativeUsage };
 
 /** 非流式仍按 Response.text() 解码。首包取返回体的第一个分片，避免误记为收到响应头或读完全文。 */
 export async function readNarrativeText(response: Response, timing: NarrativeTimer): Promise<string> {

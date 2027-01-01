@@ -1,6 +1,7 @@
 import { storyInterruption } from '../plugins/storyTransport';
 import { askStoryRecovery } from '../plugins/storyRecoveryDialog';
 import { readNarrativeReply, sendNarrativeRequest } from './narrativeRequest';
+import { stripContinuityEcho } from './continuity/echo';
 import { stripLeakedThinking } from './stateApply';
 import { stripMvuUpdates } from './mvu/protocol';
 import { isModelServiceError } from './completionStatus';
@@ -63,7 +64,7 @@ export async function readRecoverableStory(transport: Read[0], options: Request[
     read.finish?.('no_marker');
     // Do not feed hidden reasoning or a half-written transaction back to the model.
     if (isModelServiceError(result.reply.trim())) throw Error('正文接口返回服务错误，本轮未结算。');
-    const visible = stripMvuUpdates(stripLeakedThinking(prefix ? merged : controls.visible(merged)))
+    const visible = stripMvuUpdates(stripContinuityEcho(stripLeakedThinking(prefix ? merged : controls.visible(merged)), true))
       .replace(/<(?:think|thinking|thought)\b[\s\S]*$/i, '')
       .replace(/<Analysis\b[\s\S]*$/i, '').trimEnd();
     if (!visible.trim()) throw Error('正文连接中断，未收到可续写的内容，本轮未结算。');

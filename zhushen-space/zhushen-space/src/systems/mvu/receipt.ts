@@ -163,6 +163,8 @@ function heroGaps(before: Snapshot, profile: Profile, data: Data, narrative: str
   const prose = narrative.split(/<UpdateVariable\b/i, 1)[0];
   // 保留句尾标点。导师询问出身和职业时还没有得到答案，不足以要求补档。
   const related = opening ? '' : prose.split(/(?<=[。！？?])|\n/).filter(line =>
+    // “补录背景”选项是在征询设定，不是本轮已揭示的身世。保留同回合其他事实句。
+    !/^\s*(?:[-*•]|\d+[.．、)）])\s*\**(?:直接)?补录背景(?:设定|事实)?\**\s*[:：]/u.test(line) &&
     !/[？?]$/.test(line) && (/主角|你/.test(line) || (profile.name && line.includes(profile.name)))).join(' ');
   if (!opening && !related) return;
   const available = (row: unknown, fields: Record<string, keyof Profile>) =>

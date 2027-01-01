@@ -1,4 +1,7 @@
 export interface StoryConfig {
+  continuity?: boolean;
+  lightRecall?: boolean;
+  lazySystemPrompt?: boolean;
   autoSummary: boolean;
   trackThreads: boolean;
   remindThreads: boolean;
@@ -25,6 +28,7 @@ export interface StoryConfig {
 }
 
 export const defaultStoryConfig: StoryConfig = {
+  continuity: true, lightRecall: true, lazySystemPrompt: true,
   trackThreads: true, remindThreads: true, reminderAge: 15, reminderLimit: 5,
   autoSummary: true, smallEvery: 5, largeEvery: 20, smallLength: 200, largeLength: 1000,
   mode: 'auto', maxLarge: 1, maxSmall: 3, maxNpcs: 3, maxItems: 3, maxPlayer: 5,
@@ -43,6 +47,7 @@ export interface StoryTurn {
 }
 
 export interface StorySummary {
+  pinned?: boolean;
   id: string; title: string; text: string; world: string; from: number; to: number; rowIds: number[]; rowHashes?: string[];
   characters: string[]; items: string[]; children?: string[]; stale?: boolean; legacy?: boolean; legacyFact?: { id: string; addedAt: number; keywords: string[] }; threadIds: string[];
 }

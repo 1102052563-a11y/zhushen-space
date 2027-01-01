@@ -191,6 +191,7 @@ export async function assembleStory(input: StoryContext) {
   const dialogue = buildDmStoryInjection({
     userText, turn, npcIds: recall.npcIds, previous: previous.join('\n').slice(-1600),
   });
+  const continuity = recall.continuity ? [{role:'system' as const,content:recall.continuity}] : [];
   const history = [
     ...examples,
     ...(worldbook && !worldbook.post ? [{ role: worldbook.role, content: worldbook.content }] : []),   // <世界书> marker 在前历史 → 楼层前（罕见，ST 预设）
@@ -235,6 +236,7 @@ export async function assembleStory(input: StoryContext) {
     ...preludeBlock,                                  // <前置须知> 玩家常驻前置提示词 + 本回合场外操作通报 → 最深处·紧贴输入前（深度最深·权重最高）
     ...growthBlock,                                    // <本回合成长·需入戏交代> 玩家刚点亮的星图技能/天赋 → 正文叙述主角如何习得（治职业与正文脱节）
     ...dndChoicePrompt(useDice.getState().settings, useCombat.getState().battle.active, useMp.getState().status, narrateOnly, userText),
+    ...continuity,
     ...langDirBlock,                                   // 【输出语言＝越南语】仅界面=越南语+开关开时注入（正文散文/名称用越南语·结构枚举保持中文）；其他语言此块为空
     { role: 'user' as const, content: userText },
     ...(effectivePrefill ? [{ role: 'assistant' as const, content: effectivePrefill }] : []),   // 末尾预填充（prefill 块 / 跳过思维链）
@@ -261,7 +263,7 @@ export async function assembleStory(input: StoryContext) {
     }
   } catch (e) { console.warn('[自定义注入] 应用失败（忽略·不阻断正文）', e); }
   budget?.fit(sysPrompt, history, recent, {
-    '示例': examples, '剧情记忆': memory, '主角档案': structPlayer, '人物与物品': structRest, '世界详情': worldDetails,
+    '示例': examples, '剧情记忆': [...memory, ...continuity], '主角档案': structPlayer, '人物与物品': structRest, '世界详情': worldDetails,
     '玩家输入与预填': inputAndPrefill, '通讯记忆': dialogue,
     '预设深度注入': presetBlocks.map(x => x.message),
     '世界书与检索': bookBlocks.map(x => x.message),

@@ -48,6 +48,25 @@ describe('正文输入用量', () => {
     const start = narrativeUsage({ message: { usage: { input_tokens: 62, output_tokens: 1 } } });
     expect(narrativeUsage({ usage: { output_tokens: 30 } }, start)).toEqual({ prompt: 62, completion: 30, total: 92 });
   });
+  it('分片更新只覆盖当前字段，多次收到明细也不重复计数', async () => {
+    const raw = [
+      { usage: { prompt_tokens: 90, prompt_tokens_details: { cached_tokens: 40 } } },
+      { choices: [{ delta: { content: '正文' } }], usage: { completion_tokens: 5 } },
+      { usage: { completion_tokens: 20, total_tokens: 110 } },
+      { usage: { completion_tokens_details: { reasoning_tokens: 8 } } },
+      { usage: { completion_tokens_details: { reasoning_tokens: 8 } } },
+    ].map(row => 'data: ' + JSON.stringify(row) + '\n\n').join('') + 'data: [DONE]\n\n';
+    const body = new ReadableStream<Uint8Array>({ start(c) {
+      const bytes = encode(raw);
+      for (let i = 0; i < bytes.length; i += 13) c.enqueue(bytes.slice(i, i + 13));
+      c.close();
+    } });
+    const usage = vi.fn();
+    const result = await readNarrativeStream(body, 'openai', new AbortController().signal, undefined, usage);
+    expect(result.accumulated).toBe('正文');
+    expect(usage).toHaveBeenLastCalledWith({ prompt: 90, completion: 20, total: 110, cached: 40, reasoning: 8 });
+  });
+
   it('流末仅含用量的分片也能读取，正文保持原样', async () => {
     const body = new ReadableStream<Uint8Array>({ start(c) {
       c.enqueue(encode(frame('原文') + 'data: {"usage":{"prompt_tokens":10,"completion_tokens":5},"choices":[]}\ndata: [DONE]\n'));

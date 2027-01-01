@@ -1,3 +1,4 @@
+import { currentProgressAction } from './continuity/progressAction'
 import { acquiredMiefa, activeMiefaTree, useSkillTree, skillTreeProgress, nodeEffectiveGrant, daomoTransferPreview, saveMiefaState } from '../store/skillTreeStore'
 import { useWorldRecord } from '../store/worldRecordStore'
 import { useNpc } from '../store/npcStore'
@@ -303,8 +304,11 @@ export function runMiefaAction(id:string,revision:number,confirmed=false) {
     return message
   })
 }
-const relevant=(input:string,t:NonNullable<MiefaState['trial']>)=>
-  !input.includes(t.token)&&!input.includes('试炼通过·')&&(/(继续|进行|参加|接受|挑战|尝试|完成|推进|开始|练习|演练).{0,24}试炼/.test(input)||input.includes(t.title))
+const relevant=(input:string,t:NonNullable<MiefaState['trial']>)=>{
+  if(input.includes(t.token)||input.includes('试炼通过·'))return false
+  const action=currentProgressAction(input)
+  return !!action&&(/(继续|进行|参加|接受|挑战|尝试|完成|推进|开始|练习|演练).{0,24}试炼/.test(action)||action.includes(t.title))
+}
 const vesselText={none:'未收束',blade:'刃内',sealed:'封禁',half:'半吞',full:'完全内吞'}
 // 世界实例绑定一次盘查。只有正文已经出现聚落且玩家做了决定才记账，不能凭提示自行建城或选路。
 function patrol(s:MiefaState,input:string) {
@@ -323,9 +327,9 @@ export function miefaStory(input:string) {
     lines.push('【当前灭法试炼】'+t.title+'。'+t.text+' 按实际处境判定。仅在本轮亲自满足全部条件时，在正文末尾独立写一行【试炼通过·'+t.token+'】。仅有意图、失败、缺材料或仍在途中时不写。只叙述过程，奖励和扣费回传承页手动结算。')
   }
   if(info) {
-    const facts=daomoNarrative(s,worldVisit(),useMisc.getState().turnCount)
+    const facts=daomoNarrative(s,worldVisit(),useMisc.getState().turnCount,!!currentProgressAction(input))
     if(facts)lines.push(facts)
-    const check=patrol(s,input)
+    const check=patrol(s,currentProgressAction(input))
     if(check)lines.push(check)
     const it=backpack().find(i=>i.id===s.weapon)
     const sealed=hero().skills.filter(a=>info.sealed?.includes(a.id)).map(a=>a.name)
@@ -351,12 +355,13 @@ export function acceptMiefaStory(content:string,turn:number,input:string) {
   const state=account()?.miefa,t=state?.trial
   if(!t && state?.route==='daomo' && state.daomo && acquiredMiefa() && turn>0){
     const world=useWorldRecord.getState().activeId
-    if(world && state.daomo.patrol?.world!==world && patrol(state,input)){
+    const action=currentProgressAction(input)
+    if(world && state.daomo.patrol?.world!==world && patrol(state,action)){
       const results=(['收刀入城','同伴作证','转走城外'] as const).filter(k=>content.split(/\r?\n/).some(line=>line.trim()==='【入城查验·'+k+'】'))
       const [result]=results
-      const refused=/拒绝|不交|不收|不入鞘|城外绕行|拒不/.test(input)
-      const chose=result==='收刀入城'?!refused&&/收刀|入鞘|交刀|收起.*刀/.test(input):
-        result==='同伴作证'?!/不作证|拒绝作证/.test(input)&&/作证|担保|证明身份/.test(input):refused||/城外|绕行/.test(input)
+      const refused=/拒绝|不交|不收|不入鞘|城外绕行|拒不/.test(action)
+      const chose=result==='收刀入城'?!refused&&/收刀|入鞘|交刀|收起.*刀/.test(action):
+        result==='同伴作证'?!/不作证|拒绝作证/.test(action)&&/作证|担保|证明身份/.test(action):refused||/城外|绕行/.test(action)
       if(results.length===1 && chose){
         const s=readState()
         s.daomo!.patrol={world,result}

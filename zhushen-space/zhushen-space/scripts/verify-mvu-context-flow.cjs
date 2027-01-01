@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { load } = require('js-yaml');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
+const { openingHero } = require('./verify-mvu-opening.cjs');
 const names = ['赤铜砂','霜石粉','风铃木','云纹布','白骨片','银月花','琥珀粉','明光石'];
 const goods = names.map((name, i) => ({ op: 'insert', path: '/新增物品/-',
   value: { 名称: name, 类型: '材料', 数量: 3, 品级: '白色', 效果: '特有用途' + i + '研磨后用于炼金。'.repeat(12) } }));
@@ -22,11 +23,11 @@ async function scenario(browser, mode) {
       const update = prompt.includes('【MVU 独立更新');
       const yaml = prompt.match(/<status_current_variable>\n([\s\S]*?)\n<\/status_current_variable>/)?.[1] ?? '';
       requests.push({ turn, update, yaml, prompt });
-      const story = turn === 1 ? '你领到' + names.join('、') + '各三份。' :
+      const story = turn === 1 ? '你在乐园觉醒了初始天赋「回声」。你领到' + names.join('、') + '各三份。' :
         turn === 2 ? '你停下来歇了一会儿。' : '你仔细查看了赤铜砂，确认仍有三份。';
       if (separate && !update) return story;
       return (separate ? '' : story) + '<UpdateVariable><Analysis>Checked.</Analysis><JSONPatch>' +
-        JSON.stringify(turn === 1 ? goods : []) + '</JSONPatch></UpdateVariable>';
+        JSON.stringify(turn === 1 ? [...openingHero(), ...goods] : []) + '</JSONPatch></UpdateVariable>';
     },
   });
   const { page, composer } = game;

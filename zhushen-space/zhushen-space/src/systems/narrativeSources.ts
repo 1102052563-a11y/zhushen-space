@@ -4,6 +4,7 @@ import { checkNarrativeSignal } from './narrativeRequest';
 import { useCombat } from '../store/combatStore';
 import { useMp } from '../store/multiplayerStore';
 import { usePlayer } from '../store/playerStore';
+import { focusWorldEntries, promptFocus } from './promptFocus';
 import { selectWorldEntries } from './leanWorldBook';
 import { retrieveNovel } from './novelVec';
 import { classifyScene, NarrativeBudget } from './promptBudget';
@@ -71,7 +72,8 @@ export async function loadNarrativeSources(userText: string, rows: readonly Hist
 
 interface PlanRequest {
   sources: Awaited<ReturnType<typeof loadNarrativeSources>>;
-  settings: Pick<ReturnType<typeof useSettings.getState>, 'narrativePromptMode'> & { compactNarrative?: boolean };
+  settings: Pick<ReturnType<typeof useSettings.getState>, 'narrativePromptMode'> & { compactNarrative?: boolean; storyConfig?: { lazySystemPrompt?: boolean } };
+  separateMvu?: boolean;
   userText: string;
   preset?: TextGenPreset;
   opts: NarrativeOptions;
@@ -88,12 +90,18 @@ export function planNarrative(request: PlanRequest) {
   let { wbKeywordText, worldInfoText } = request.sources;
   const measure = opts.ordinary && !narrateOnly
     && useMp.getState().status !== 'connected' && !opts.images?.length;
-  const budget = measure ? new NarrativeBudget(classifyScene(settings.narrativePromptMode, userText,
-    lastAssistant, useCombat.getState().battle.active)) : undefined;
-  const wbEntries = budget?.active
+  const inBattle = !!measure && useCombat.getState().battle.active;
+  const scene = measure ? classifyScene(settings.narrativePromptMode, userText, lastAssistant, inBattle) : undefined;
+  // The scene switch is independent of the legacy prompt budget. Keep the original
+  // scan and its update side intact (random triggers must never be evaluated twice).
+  const focus = scene && request.separateMvu && settings.storyConfig?.lazySystemPrompt === true
+    ? promptFocus(userText, lastAssistant, scene, inBattle) : undefined;
+  const budget = scene ? new NarrativeBudget(scene, !!focus) : undefined;
+  const selected = budget?.active
     ? selectWorldEntries(textWorldBooks, wbHits, budget.scene, userText, budget.bookLimit, homeBare)
     : wbHits;
-  if (budget?.active) {
+  const wbEntries = focus ? focusWorldEntries(textWorldBooks, selected, focus) : selected;
+  if (budget && (budget.active || focus)) {
     budget.noteBook(wbHits.length, wbEntries.length,
       wbHits.reduce((sum, e) => sum + bookRow(e).length, 0), wbEntries.map(bookRow));
     if (wbEntries.length !== wbHits.length || wbEntries.some((e, i) => e !== wbHits[i])) {
@@ -110,7 +118,7 @@ export function planNarrative(request: PlanRequest) {
     }));
   const compact = !narrateOnly && settings.compactNarrative === true;
   const blocks = buildPresetMessages(presetForPace(preset, compact), worldInfoText, userText, budget);
-  return { blocks, compact, budget, wbDepthInjections, wbEntries, matchCtx,
+  return { blocks, compact, budget, focus, wbDepthInjections, wbEntries, matchCtx,
     worldInfoText, wbKeywordText, novelVecText, wbHits, textWorldBooks };
 }
 

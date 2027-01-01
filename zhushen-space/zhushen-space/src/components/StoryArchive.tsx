@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSettings } from '../store/settingsStore';
-import { editStory, storySource } from '../systems/storyMemory/actions';
+import { editStory, pinStory, storySource } from '../systems/storyMemory/actions';
 import { unarchivedSmall } from '../systems/storyMemory/summaryManager';
 import type { StoryMemory, StorySummary } from '../systems/storyMemory/types';
 import { matches, Notes, SaveButtons, Search, type SearchProps } from './StoryRecords';
@@ -71,6 +71,7 @@ function SummaryRow({ row, busy, generate, children, jump, selected, parent }: C
         <span className="sm-meta">{periods(row)}{row.world && ' · ' + row.world}
           {!!row.children?.length && ' · ' + row.children.length + ' 条小总结'}
           {parent && <span className="sm-parent">已归档 · {parent}</span>}
+          {row.pinned && <em>核心记忆</em>}
           {row.stale && <em>待更新</em>}
         </span>
       </span>
@@ -95,6 +96,10 @@ function SummaryRow({ row, busy, generate, children, jump, selected, parent }: C
         </div> : <div className="sm-actions">
           {!!row.rowIds.length && <button type="button" className="sm-btn" disabled={loading} aria-expanded={source != null}
             onClick={showSource}>{loading ? '读取中…' : source != null ? '收起' : large ? '查看小总结合集' : '查看原文'}</button>}
+          <button type="button" className="sm-btn" disabled={busy || (row.stale && !row.pinned)}
+            aria-pressed={!!row.pinned} onClick={() => pinStory(row.id, !row.pinned)}>
+            {row.pinned ? '取消核心记忆' : '设为核心记忆'}
+          </button>
           <button type="button" className="sm-btn" disabled={busy} onClick={() => setAction('edit')}>编辑</button>
           {(large ? row.children?.length : row.rowIds.length) ? <button type="button" className="sm-btn" disabled={busy}
             onClick={() => setAction('confirm')}>重新生成</button> : null}

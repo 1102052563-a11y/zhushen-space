@@ -147,6 +147,7 @@ export function ThreadSettings({ expanded = false }: { expanded?: boolean }) {
 }
 
 export default function StoryMemorySettings() {
+  const lazyHint = useId();
   const cfg = useSettings(s => s.storyConfig);
   const set = useSettings(s => s.setStoryConfig);
   return <div className="sm-theme sm-settings sm-stack">
@@ -177,6 +178,18 @@ export default function StoryMemorySettings() {
       </div>
       <p role="status">{modes[cfg.mode][1]}</p>
       <div className="sm-rule"/>
+      <label className="sm-toggle"><span>长档连续性</span>
+        <input type="checkbox" role="switch" checked={cfg.continuity !== false}
+          onChange={e => set({ continuity: e.target.checked })}/>
+      </label>
+      <p>按人物、地点、物品和事件核对旧事，优先保留当前关系、未了线索和本场战况。在剧情档案展开总结可标记核心记忆，随存档保留，相关时优先取用。沿用下方预算，不另发请求。关闭后沿用原索引。</p>
+      {cfg.continuity !== false && cfg.mode !== 'off' && <>
+        <label className="sm-toggle"><span>纯回忆降低推理强度</span>
+          <input type="checkbox" role="switch" checked={cfg.lightRecall !== false}
+            onChange={e => set({ lightRecall: e.target.checked })}/>
+        </label>
+        <p>仅限已验证的 Gemini 4 Hydrogen 兼容接口。明确只回忆旧事时请求低推理强度，保留完整资料和正文上限。接口手动设置优先，战斗、结算与变量更新沿用原设置。</p>
+      </>}
       <h4>每回合追加上限</h4>
       <p>0 表示关闭该类。允许少选或不选，主角基础状态不占名额。</p>
       <div className="sm-grid">
@@ -186,6 +199,13 @@ export default function StoryMemorySettings() {
         <Amount field="maxItems" label="物品" unit="件"/>
         <Amount field="maxPlayer" label="主角资料" unit="条"/>
       </div>
+    </section>
+    <section className="sm-card">
+      <label className="sm-toggle sm-row"><span>系统提示词按需加载</span>
+        <input type="checkbox" role="switch" aria-describedby={lazyHint} checked={cfg.lazySystemPrompt !== false}
+          onChange={e => set({ lazySystemPrompt: e.target.checked })}/>
+      </label>
+      <p id={lazyHint}>独立更新变量时，纯回忆和安静日常按需加载内置规则，无关物品只列索引。保留剧情记忆、人物资料和伏笔。原始模式和前期完整回合也生效，不改变独立变量更新。关闭后恢复原有提示词。</p>
     </section>
     <Models/>
     <details className="sm-card sm-more">
