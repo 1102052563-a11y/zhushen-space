@@ -9,8 +9,9 @@ import { useSkillTree } from '../store/skillTreeStore'
 import { useMisc } from '../store/miscStore'
 import { newMiefa } from './miefa'
 import { enrollSmith, smithDraft, saveSmith, smithState } from './smith'
-import { smithAct } from './smithStudy'
+import { smithAct, smithStock } from './smithStudy'
 import { smithKit } from './smithCombat'
+import { craftInputOf } from './craftRecipes'
 import { quoteSmithWork, commitSmithWork, consumeSmithWear, diagnoseSmithDurability, type SmithWorkOrder } from './smithWork'
 import { gradeMidPark } from './itemPricing'
 
@@ -188,6 +189,89 @@ it('同档分堆逐项预览，跳过锁定和低档材料，不会混用具名�
   commitSmithWork(q)
   expect(inventory().items.map(it=>it.quantity)).toEqual([3,3,1,1])
   expect(inventory().items.at(-1)).toMatchObject({name:'回收坯',gradeDesc:'紫色'})
+})
+it('熔炼优先指定堆，跳过同档异效、不同品级标记与已锁批次，回执逐个编号记录',()=>{
+  learn()
+  const first=material('金属碎片')
+  const stock=[{...first,id:'E',effect:'供任务触发',quantity:4},{...first,id:'G',gradeDesc:'紫色·限定',quantity:2},
+    {...first,id:'F',quantity:2},{...first,id:'P',quantity:1},{...first,id:'Q',quantity:3},first]
+  useLocks.getState().lock(lkItemField('F','quantity'))
+  useItems.setState({items:stock})
+  const q=work({mode:'melt',itemId:'M'})
+  expect(q.remove).toBe('金属碎片〔M〕 × 1、金属碎片〔P〕 × 1、金属碎片〔Q〕 × 1')
+  commitSmithWork(q)
+  const rows=inventory().items
+  expect(rows.slice(0,3)).toEqual(stock.slice(0,3))
+  expect(rows.slice(3)).toMatchObject([{id:'Q',quantity:2},{name:'回收坯',gradeDesc:'紫色',quantity:1}])
+  expect(inventory().panelEvents.at(-1)?.items.map(r=>[r.id,r.delta,r.left]))
+    .toEqual([['P',-1,0],['Q',-1,2],['M',-1,0],[rows.at(-1)!.id,1,1]])
+  expect(()=>commitSmithWork(q)).toThrow()
+})
+it('公用工坊已预留的第二堆也不能进入锻造炉，未预留的后续堆可用',()=>{
+  learn()
+  const first=material('废钢')
+  const stock=[first,{...first,id:'second',quantity:3},{...first,id:'third',quantity:3}]
+  useItems.setState({items:stock})
+  useCraft.setState(s=>({session:{...s.session,inputs:[craftInputOf(first,3)]}}))
+  expect(()=>work({mode:'melt',itemId:'second'})).toThrow('投料')
+  commitSmithWork(work({mode:'melt',itemId:'third'}))
+  expect(inventory().items).toMatchObject([stock[0],stock[1],{name:'回收坯',quantity:1}])
+})
+it('同属性回料不足不能挪用同名异效材料，不发货、不记进度',()=>{
+  learn()
+  const first=material('废钢',2)
+  useItems.setState({items:[first,{...first,id:'Y',effect:'免疫火焰'}]})
+  const before=inventory()
+  expect(()=>work({mode:'melt',itemId:'M'})).toThrow('3 份')
+  expect(inventory()).toBe(before)
+  expect(smithState()?.works.melt).toBeUndefined()
+})
+it('工单预览后材料被原位换效不能沿用旧报价',()=>{
+  learn()
+  const first=material('废钢',3)
+  useItems.setState({items:[first]})
+  const q=work({mode:'melt',itemId:'M'})
+  first.effect='剧情委托'
+  expect(()=>commitSmithWork(q)).toThrow()
+  expect(inventory().items).toEqual([first])
+  expect(smithState()?.works.melt).toBeUndefined()
+})
+it('采购只显示同款可用库存，补满原组后另开编号，费用和收据各记一次',()=>{
+  learn()
+  const supply=()=>smithStock(smithState()!,0)[0]
+  const {name,price}=supply()
+  const raw:Item={id:'old',name,gradeDesc:'白色',category:'材料',quantity:9998,addedAt:1,equipped:false,
+    effect:'锻造工坊用料',tags:['锻造用料']}
+  const stock=[{...raw,id:'high',gradeDesc:'紫色'},{...raw,id:'other',effect:'古代锻造'}, {...raw,id:'key',locked:true},raw]
+  useItems.setState({items:stock})
+  expect(supply().available).toBe(9998)
+  const rev=smithState()!.revision
+  const buy=()=>smithAct(rev,'buy',name,'3',String(price))
+  buy()
+  expect(()=>buy()).toThrow()
+  expect(supply().available).toBe(10001)
+  expect(inventory().items).toMatchObject([...stock.slice(0,3),{id:'old',quantity:9999},{name,gradeDesc:'白色',quantity:2}])
+  const receipt=inventory().panelEvents.at(-1)!
+  expect(receipt.items.map(i=>[i.id,i.delta])).toEqual([['old',1],[inventory().items.at(-1)!.id,2]])
+  expect(receipt.coins).toMatchObject([{name:'乐园币',delta:-3*price,left:100000-3*price}])
+})
+it('熔炼成品保留同名异品级和已满堆，写入失败回滚全部材料和回执',()=>{
+  learn()
+  const first=material('废钢',2)
+  const old:Item={id:'full',name:'回收坯',category:'材料',gradeDesc:'紫色',quantity:9999,
+    effect:'同档破损复原或改型使用，不能替代命名核心。',tags:['锻造回收'],equipped:false,addedAt:1}
+  const stock=[old,{...old,id:'other',gradeDesc:'白色',quantity:8},first,{...first,id:'second'}]
+  useItems.setState({items:stock})
+  const make=()=>commitSmithWork(work({mode:'melt',itemId:'M'}))
+  const before=inventory()
+  const add=vi.spyOn(before,'addItem').mockImplementationOnce(()=>{})
+  expect(make).toThrow()
+  expect(inventory().items).toEqual(stock)
+  expect(inventory().panelEvents).toEqual(before.panelEvents)
+  expect(smithState()?.works.melt).toBeUndefined()
+  add.mockRestore()
+  make()
+  expect(inventory().items).toMatchObject([stock[0],stock[1],{id:'second',quantity:1},{name:'回收坯',gradeDesc:'紫色',quantity:1}])
 })
 it('领取宗师原伤样件，按工会存根完成无损复原，写回执且不能重复领取',()=>{
   learn()

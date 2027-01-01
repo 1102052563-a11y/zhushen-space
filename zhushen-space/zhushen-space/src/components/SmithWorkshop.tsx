@@ -19,6 +19,7 @@ const number = (value: number) => value.toLocaleString('zh-CN')
 const signed = (x: number) => x > 0 ? '+' + number(x) : number(x)
 const name = (it: InventoryItem) => [it.name, it.enhanceLevel && '+' + it.enhanceLevel,
   it.gradeDesc, it.quantity > 1 && '×' + it.quantity, it.durability, it.smith?.effect,
+  (it.category === '材料' || it.category === '消耗品') && it.effect,
   it.equipped && '穿戴中', it.locked && '已锁', it.id].filter(Boolean).join(' · ')
 
 export function SmithWorkshop({charId, initialItemId}: {charId: string; initialItemId?: string}) {

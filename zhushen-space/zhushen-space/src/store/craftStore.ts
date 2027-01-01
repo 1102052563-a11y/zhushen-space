@@ -6,7 +6,7 @@ import { useSettings, parseWorldBook } from './settingsStore';
 import { CRAFT_MODES, craftMode, rollCraftQuality, craftCost, validateInputs, type CraftQuality } from '../systems/craftEngine';
 import type { PendingEquipSetDef } from '../systems/equipSets';
 import { useItems } from './itemStore';
-import { availableForCraft, craftRecipeOf, matchCraftRecipe, type CraftDiscovery } from '../systems/craftRecipes';
+import { craftInputsCurrent, craftRecipeOf, matchCraftRecipe, type CraftDiscovery } from '../systems/craftRecipes';
 import { inspectLearnedRecipe, learnedEffectKey, learnedIssue, ownedRecipe, recipeParts, type LearnedTarget } from '../systems/craftLearned';
 import { useCharacters } from './characterStore';
 import { territoryCraftDiscount } from '../systems/territoryStaff';
@@ -31,6 +31,9 @@ export interface CraftSessionInput {
   gradeDesc?: string;
   category?: string;
   subType?: string;
+  effect?: string;
+  // 一格对应一种材料，按投料时记录的实际编号依次扣除。会话结束即释放。
+  sources?: { itemId: string; maxQty: number; itemFingerprint: string }[];
 }
 
 /** AI 产出的一件产物（未入库，确认后由 App 转成 addItem）*/
@@ -234,12 +237,14 @@ export const useCraft = create<CraftState>()(
 
       addInputs: (inputs) => set((s) => {
         if (s.session.phase !== 'idle') return s;
-        const have = new Set(s.session.inputs.map(x => x.itemId));
+        const have = new Set(s.session.inputs.flatMap(x => x.sources?.map(row => row.itemId) ?? [x.itemId]));
         const add: CraftSessionInput[] = [];
         for (const i of inputs) {
           if (!i?.itemId || have.has(i.itemId) || !Number.isSafeInteger(i.maxQty) || i.maxQty < 1) continue;
           if (s.session.modeId === 'salvage' && have.size) break;
+          if (i.sources?.some(row => have.has(row.itemId))) continue;
           have.add(i.itemId);
+          i.sources?.forEach(row => have.add(row.itemId));
           const qty = s.session.modeId === 'salvage' ? 1 : inputQty(i.qty ?? 1, i.maxQty);
           add.push({ ...i, qty });
         }
@@ -330,10 +335,7 @@ export const useCraft = create<CraftState>()(
         if (ownedRecipe(profession, recipe.id) !== recipe || recipeParts(recipe).length) return '配方已变化，请重新备料';
         const inputs = craftRecipeOf(session).inputs;
         const inventory = useItems.getState().items;
-        if (new Set(inputs.map(i => i.name)).size !== inputs.length || !session.inputs.every(p => inventory.some(it =>
-          it.id === p.itemId && it.name === p.name && it.quantity >= p.qty && it.category === p.category &&
-          it.subType === p.subType && it.gradeDesc === p.gradeDesc && availableForCraft(it))))
-          return '请检查同名或已失效的材料';
+        if (!craftInputsCurrent(session.inputs, inventory)) return '请检查已失效的材料';
         useCharacters.getState().addRecipe('B1', profession, { ...recipe, craftSpec: { inputs } });
         return get().prepareLearned(profession, recipe.id);
       },

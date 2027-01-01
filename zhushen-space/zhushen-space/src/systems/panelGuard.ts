@@ -98,7 +98,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   // 只认开箱收据中的原箱，不拿同批产物或别的消耗品作为开箱依据。
   const opened = new Map(events.filter(e => e.source === '开箱入库')
     .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
-  const spent = new Map(events.filter(e => /^(背包使用|系统商店出售|系统商店买卖|私信成交|频道出售|频道换物)$/.test(e.source))
+  const spent = new Map(events.filter(e => /^(背包使用|系统商店出售|系统商店买卖|私信成交|频道出售|频道换物|合成入库|锻造研习|炼金研习|宝石合成|宝石镶嵌)$/.test(e.source))
     .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
   const remaining = [...opened.values()].filter(i => i.left > 0);
   function openAgain(id: string, name: string) {
@@ -395,7 +395,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         if (old.名称 !== last.name || traded.has(id)) continue;
         const amounts = matches.map(i => i.delta);
         // 面板开 2 余 3 后，原生删除整行或归零相当于再扣 3，不能只用 -2 匹配重放。
-        const lot = bucket === '背包' && typeof old.类型 === 'string' && isStackableCat(old.类型) && spent.get(id) === last;
+        const lot = bucket === '背包' && typeof old.类型 === 'string' &&
+          (isStackableCat(old.类型) || old.类型 === '宝石') && spent.get(id) === last;
         const partial = (lot || opened.get(id) === last) && last.left > 0 && old.数量 === last.left;
         if (!object(row)) {
           if (!Object.hasOwn(now, id) && old.数量 === last.left && (partial || same(amounts, -last.left)) && !action(last.name, false, id)) {

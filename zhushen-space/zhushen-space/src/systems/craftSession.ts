@@ -27,6 +27,7 @@ import { generateGem, itemFromGem } from './gemEngine';
 import { manufacturingChain, addProduct, commitProduction, consumeMaterials, isCategory, manufacturingError, parseProductSlots, productScore, payManufacturing, productReply, productSlots, validateMaterials, type Receipt } from './manufacturingCommon';
 import type { CraftSession } from '../store/craftStore';
 import { learnedEffectKey, learnedIssue, ownedRecipe, productOf } from './craftLearned';
+import { craftMaterials } from './craftRecipes';
 import { subProfMastery } from '../store/subProfTreeStore';
 import { recordPanelFact } from './panelHistory';
 import type { GemSlotKind } from '../store/itemStore';
@@ -103,7 +104,7 @@ function openWorkshop(regen: boolean) {
   if (C.session.phase === 'generating') throw Error('本次合成还在生成中。');
   checkLearned(C.session);
   const quote = validateAlchemy(C.session);
-  const stock = validateMaterials(C.session.inputs, false);
+  const stock = validateMaterials(craftMaterials(C.session.inputs), false);
   if (C.session.modeId === 'inscribe' && [...stock.keys()].some(it =>
     ['武器', '防具', '饰品'].includes(it.category) && it.quantity !== 1)) {
     throw Error('附魔本体必须是单件装备，请先整理背包。');
@@ -362,11 +363,11 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
     throw Error('配方与成品不符，请重新生成。');
   const base = sess.modeId === 'inscribe' && sess.quality.tier !== 'fail' ? sess.inputs.find(isCraftEquipment) : undefined;
   if (base) {
-    validateMaterials(sess.inputs, false);
+    validateMaterials(craftMaterials(sess.inputs), false);
     const original = useItems.getState().items.find(it => it.id === base.itemId);
     if (original?.quantity !== 1 || original.subType !== base.subType) throw Error('附魔本体已变化，请重新选取。');
   }
-  const consumed = sess.inputs.filter(x => x !== base);
+  const consumed = craftMaterials(sess.inputs.filter(x => x !== base));
   const stock = validateMaterials(consumed, false);
   const spentEp = alchemyEnergy(sess);
   const alchemy = settleAlchemy(sess);
@@ -488,7 +489,7 @@ async function requestPreview(session: CraftSession, live: ReturnType<typeof cap
 }
 
 export function createWorkshop() {
-  let approved: { session: CraftSession; live: ReturnType<typeof captureBackground>; pet: ReturnType<typeof petSpecOf> | null; body?: InventoryItem } | undefined;
+  let approved: { session: CraftSession; stamp: string; live: ReturnType<typeof captureBackground>; pet: ReturnType<typeof petSpecOf> | null; body?: InventoryItem } | undefined;
   async function runCraftPhase(regen = false): Promise<Receipt> {
     const live = captureBackground();
     if (!live()) return { ok: false, error: '请等待载入完成。' };
@@ -543,7 +544,7 @@ export function createWorkshop() {
         ...session, pendingSet: result.suit ?? null, pending: result.products, phase: 'preview', error: undefined,
       };
       useCraft.setState({ session: preview });
-      approved = { session: preview, live, pet, body };
+      approved = { session: preview, stamp: JSON.stringify(preview), live, pet, body };
       const q = session.quality!;
       const qty = session.inputs.reduce((sum, input) => sum + input.qty, 0);
       const affixes = generated.reduce((n, p) => n + splitAffixEntries(p.affix).length, 0);
@@ -573,6 +574,7 @@ export function createWorkshop() {
   function confirmCraft(): Receipt {
     const current = approved;
     if (!current?.live()) return { ok: false, error: '合成预览已失效，请重新生成。' };
+    if (current.stamp !== JSON.stringify(current.session)) return { ok: false, error: '材料或成品预览已变化，请重新核对。' };
     if (current.body && !useItems.getState().items.includes(current.body)) return { ok: false, error: '附魔本体已变更，请重新生成。' };
     approved = undefined;
     const result = commitProduction('合成入库', () => acceptProducts(current.session, current.pet));

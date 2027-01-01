@@ -1,7 +1,8 @@
 import { canonProfName, sameProf, useCharacters, type Recipe } from '../store/characterStore';
 import type { CraftSession, CraftSessionInput } from '../store/craftStore';
-import { isStackableCat, type InventoryItem } from '../store/itemStore';
-import { availableForCraft, craftInputOf, matchCraftRecipe } from './craftRecipes';
+import type { InventoryItem } from '../store/itemStore';
+import { craftMode, validateInputs } from './craftEngine';
+import { acceptsMaterial, consolidateParts, craftInputsCurrent, inspectCraftParts, materialLabel } from './craftRecipes';
 
 export interface LearnedTarget { profession: string; recipe: Recipe }
 type Part = NonNullable<Recipe['craftSpec']>['inputs'][number];
@@ -45,7 +46,7 @@ function parseMaterials(raw: string): Part[] {
     const match = part.trim().match(/^([^×*]+?)\s*[×*xX]\s*([1-9]\d*)$/);
     if (!match || !Number.isSafeInteger(Number(match[2]))) return [];
     const name = match[1].trim();
-    if (!name || parts.some(p => p.name === name)) return [];
+    if (!name) return [];
     parts.push({ name, qty: Number(match[2]) });
   }
   return parts;
@@ -53,47 +54,27 @@ function parseMaterials(raw: string): Part[] {
 
 export function recipeParts(recipe: Recipe): Part[] {
   const saved = recipe.alchemyId ? undefined : recipe.craftSpec?.inputs;
-  const parts = Array.isArray(saved) && saved.length && saved.every(p =>
-    p && typeof p.name === 'string' && p.name.trim() && Number.isSafeInteger(p.qty) && p.qty > 0)
-    ? saved : parseMaterials(String(recipe.materials || ''));
+  if (saved != null && (!Array.isArray(saved) || !saved.length || !saved.every(p =>
+    p && typeof p.name === 'string' && p.name.trim() && Number.isSafeInteger(p.qty) && p.qty > 0))) return [];
+  const parts = consolidateParts(saved ?? parseMaterials(String(recipe.materials || '')));
   const cut = recipe.specialty === 'economy' ? parts.findIndex(p => p.qty >= 2) : -1;
   return parts.map((p, i) => i === cut ? { ...p, qty: p.qty - 1 } : p);
 }
 
-function accepts(p: Part, it: Omit<Part, 'qty'>) {
-  return p.name === it.name && (!p.category || (p.category === it.category &&
-    (p.gradeDesc || '') === (it.gradeDesc || '') && (p.subType || '') === (it.subType || '')));
-}
-
-/** 只计算一次能投出的配比。不同品级/装备重名不代选，背包锁与单堆限制沿用工坊。 */
+/** 每炉按同一规格的可用总量计算，分堆数不影响投料种类。 */
 export function inspectLearnedRecipe(profession: string, recipe: Recipe, inventory: InventoryItem[],
   enabledModes: Record<string, boolean> = {}): LearnedInspection {
   const modeId = learnedMode(profession);
   const parts = recipeParts(recipe);
-  const errors: string[] = [];
-  const inputs: CraftSessionInput[] = [];
-  let batches = Infinity;
-  const materials = parts.map(p => {
-    const matches = inventory.filter(it => availableForCraft(it) && accepts(p, it));
-    const available = matches.reduce((sum, it) => sum + it.quantity, 0);
-    const stacks = matches.filter(it => it.quantity >= p.qty).sort((a, b) => a.quantity - b.quantity);
-    const first = stacks[0];
-    if (!first) errors.push(available < p.qty ? p.name + ' 还缺 ' + (p.qty - available) + ' 件' : p.name + ' 需单堆 ' + p.qty + ' 件，请先整理背包');
-    else if (stacks.length > 1 && (!isStackableCat(first.category) || stacks.some(it =>
-      it.category !== first.category || it.gradeDesc !== first.gradeDesc || it.subType !== first.subType)))
-      errors.push(p.name + ' 有多件同名物品，请手动选取');
-    else inputs.push(craftInputOf(first, p.qty));
-    batches = Math.min(batches, stacks.reduce((n, it) => n + Math.floor(it.quantity / p.qty), 0));
-    return { ...p, available };
-  });
+  const { errors, inputs, batches, materials } = inspectCraftParts(parts, inventory);
   const invalid = (reason: string): LearnedInspection => ({ ok: false, reason, modeId, materials, batches: 0, inputs: [] });
   if (!modeId) return invalid('此技法可用于剧情行动');
   if (enabledModes[modeId] === false) return invalid('此门类未开启');
   if (!parts.length) return invalid('请按配方选料并核对用量');
   if (errors.length) return invalid(errors.join('，'));
-  const match = matchCraftRecipe({ modeId, tendency: '', inputs }, inventory, enabledModes);
-  if (!match.ok) return invalid(match.reason);
-  return { ok: true, reason: '', batches, modeId, materials, inputs: match.inputs };
+  const match = validateInputs(craftMode(modeId), inputs);
+  if (!match.ok) return invalid(match.why || '配方材料不足');
+  return { ok: true, reason: '', batches, modeId, materials, inputs };
 }
 
 export function learnedIssue(session: CraftSession, inventory: InventoryItem[]) {
@@ -104,14 +85,11 @@ export function learnedIssue(session: CraftSession, inventory: InventoryItem[]) 
   const parts = recipeParts(recipe);
   if (!parts.length) return '请核对并保存原配方用量';
   const inputs = [...session.inputs];
-  if (new Set(inputs.map(i => i.itemId)).size !== inputs.length) return '材料编号重复，请重新备料';
+  if (!craftInputsCurrent(inputs, inventory)) return '材料编号重复、数量不足或已变化，请重新备料';
   for (const p of parts) {
-    const index = inputs.findIndex(it => accepts(p, it) && it.qty === p.qty);
-    if (index < 0) return '按图制作需要 ' + p.name + ' ×' + p.qty;
-    const [input] = inputs.splice(index, 1);
-    const current = inventory.find(it => it.id === input.itemId);
-    if (!current || !availableForCraft(current) || current.quantity < input.qty ||
-      !accepts(input, current)) return p.name + ' 已变化，请重新备料';
+    const index = inputs.findIndex(it => acceptsMaterial(p, it) && it.qty === p.qty);
+    if (index < 0) return '按图制作需要 ' + materialLabel(p) + ' ×' + p.qty;
+    inputs.splice(index, 1);
   }
   return inputs.length ? '投料超出配方，请移除多余材料或切换自由合成' : '';
 }

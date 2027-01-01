@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useItems } from '../store/itemStore'
+import { useItems, ITEM_GRADES } from '../store/itemStore'
 import { useCharacters, SUBPROF_TIERS } from '../store/characterStore'
 import { useSubProfTree,subProfMastery } from '../store/subProfTreeStore'
 import { useMisc } from '../store/miscStore'
@@ -9,7 +9,7 @@ import { smithActive,smithDraft,smithJob,smithRecipe,smithAvailablePlans,smithMa
 import { EXAMS,MENTORS,MASTERPIECES,BRIDGE,FIELD,EXAM_TIER,smithAct,smithStock,smithExam,planBlock,
   courseName,smithMasterBlock,smithMentorBlock,isSubstitute,fieldItems } from '../systems/smithStudy'
 import { masteryCoinCost } from '../systems/skillUpgrade'
-import { availableForCraft } from '../systems/craftRecipes'
+import { availableForCraft,materialLabel } from '../systems/craftRecipes'
 import { draftGrowth } from '../systems/growthLinks'
 import { RecipeActions } from './RecipeActions'
 import { SmithWorkshop } from './SmithWorkshop'
@@ -18,6 +18,7 @@ import './SmithDesk.css'
 
 const tabs=['课程','图纸簿','AI 蓝图','工坊','采购','师承','委托','代表作','履历'] as const
 type Tab=typeof tabs[number]
+const recipeList=(parts:SmithBlueprint['materials'])=>parts.map(m=>materialLabel(m)+' ×'+m.qty).join('、')
 const titles=['锻造研习','图纸与改型','自创蓝图','熔炼与修复','工会料库','退修与评议','守桥人的铜片','宗师代表作','工坊存根']
 const tips=['完成实作获取职业熟练。可用封签试件替代个人装备。','选图、做对照、验收定型。合格作品在合成工坊按图制作。','玩家决定想做什么，模型提供画稿建议。实际工艺取自已验收图纸。','验损后核对工单。主件保留，副件与用料按报价核销。','普通材料按系统基准报价，封签练料不进入背包。','提交样卷、接受评语、带着改作回来。评议记录不会凭空生成相遇经历。','委托寄件由工会保管，不占玩家背包。跨世界保留当前进度。','完成十份实作，三件任选其一出师。每件独立评议。','保留最近 48 条收据，物品详情可查单件锻造履历。']
 type Props={back:()=>void;close:()=>void;fromWorkshop?:boolean;initialItemId?:string}
@@ -61,7 +62,7 @@ export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
     const legend=MENTORS[6+['武器','饰品','防具'].indexOf(b.category)][0]
     return <div className="sm-research">
       <p>{b.maker}　·　v{b.version}　·　熟练 {r.progress??0}/100　·　合格 {s.made[b.id]??0} 件　·　{ready?'已复验':'待验证'}</p>
-      <p>配比　{smithMaterials(b.materials)}</p><p>工艺　{b.effect}　{smithDescription(b.effect)}</p>
+      <p>配比　{recipeList(b.materials)}</p><p>工艺　{b.effect}　{smithDescription(b.effect)}</p>
       {b.intent&&<p>原始构想　{b.intent}</p>}
       {s.seals[b.id]&&<p>签印　{s.seals[b.id]}</p>}
       <div className="sm-line">
@@ -69,13 +70,13 @@ export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
         {ready&&lv>=2&&!has('测绘'+b.id)&&<button disabled={!s.slots} onClick={()=>act('research',b.id,'sketch')}>测绘补图 · 1 时段</button>}
         {ready&&lv===4&&!!s.masters.length&&!has('传授'+b.id)&&<button disabled={!s.slots} onClick={()=>act('teach',b.id)}>登记母图并传授 · 1 时段</button>}
       </div>
-      {b.alt?<div className="sm-line"><span>备选　{b.alt.effect} · {smithMaterials(b.alt.materials)}</span>
+      {b.alt?<div className="sm-line"><span>备选　{b.alt.effect} · {recipeList(b.alt.materials)}</span>
         <button onClick={()=>act('research',b.id,'switch')}>切换下一炉</button>
         <button onClick={()=>act('archive',b.id)}>移除备选</button></div>:
         <details><summary>研究改型 · 每次 1 时段</summary>
           <p>熟练档与单图 40 可替换同系主材。专家与单图 70 可借用同部位工艺。整版切换，不能额外叠加。</p>
           <div className="sm-line">{mats.map(it=><button key={it.id} disabled={lv<1||(r.progress??0)<40||!s.slots}
-            onClick={()=>act('research',b.id,'replace',it.id)}>改用 {it.name}</button>)}
+            onClick={()=>act('research',b.id,'replace',it.id)}>改用 {materialLabel(it)} · {it.id}</button>)}
             {alternatives.map(p=><button key={p.id} disabled={lv<2||(r.progress??0)<70||!s.slots}
               onClick={()=>act('research',b.id,ready&&s.mentors[legend]===3?'seal':'variant',p.effect)}>
               {ready&&s.mentors[legend]===3?legend+'评议 · ':''}{p.name}版</button>)}
@@ -194,7 +195,7 @@ export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
           {tab==='采购'&&<><div className="sm-line sm-filters"><small>余额 {money.乐园币.toLocaleString()} 币</small>
             {[1,3,5].map(v=><button key={v} aria-pressed={qty===v} onClick={()=>setQty(v)}>×{v}</button>)}</div>
             <section className="sm-grid">{smithStock(s,lv).map(it=><article key={it.name} className="sm-panel">
-              <h4>{it.name}</h4><p>品质序号 {it.grade} · 在库 {items.filter(x=>x.name===it.name).reduce((n,x)=>n+x.quantity,0)}</p>
+              <h4>{it.name}</h4><p>{ITEM_GRADES[it.grade-1]} · 同款可用 {it.available}</p>
               <button disabled={money.乐园币<it.price*qty} onClick={()=>act('buy',it.name,String(qty),String(it.price))}>购买 ×{qty} · {(it.price*qty).toLocaleString()} 币</button>
             </article>)}</section></>}
           {tab==='师承'&&MENTORS.map(([name,tier,q,a,b,skill],i)=>{

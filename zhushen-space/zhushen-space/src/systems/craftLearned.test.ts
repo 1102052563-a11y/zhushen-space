@@ -59,11 +59,11 @@ it('两炉用量与实扣对应，开炉、重试、入库只分别结算一次�
   expect(bag().panelEvents.at(-1)?.facts?.[0]?.target).toMatchObject({ kind: '配方', name: recipe.name, profession: job });
 });
 
-it('重名、同堆不足、锁定、门类关闭和非制作技法不代选', () => {
+it('同规格分堆可用，重名异品、锁定、门类关闭和非制作技法不代选', () => {
   const [grass, ...rest] = inventory;
   const inspect = (extra: InventoryItem[]) => inspectLearnedRecipe(job, recipe, [...extra, ...rest]);
   expect(inspect([{ ...grass, locked: true }]).reason).toContain('还缺 2');
-  expect(inspect([{ ...grass, quantity: 1 }, { ...grass, quantity: 1, id: 'g2' }]).reason).toContain('单堆');
+  expect(inspect([{ ...grass, quantity: 1 }, { ...grass, quantity: 1, id: 'g2' }])).toMatchObject({ ok: true, batches: 1 });
   expect(inspect([grass, { ...grass, id: 'g3', gradeDesc: '蓝色' }]).reason).toContain('手动');
   expect(inspectLearnedRecipe(job, recipe, inventory, { alchemy: false }).ok).toBe(false);
   expect(inspectLearnedRecipe('医术', recipe, inventory).modeId).toBeUndefined();

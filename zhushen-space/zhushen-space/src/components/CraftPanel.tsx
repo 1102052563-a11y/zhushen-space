@@ -8,7 +8,8 @@ import { CRAFT_MODES, craftMode, craftCost, craftOdds, gradeName, inputTotalQty,
 import { useTerritory } from '../store/territoryStore';
 import { territoryCraftDiscount } from '../systems/territoryStaff';
 import { bindsTrueName } from '../systems/forgeRules';
-import { availableForCraft, craftInputOf } from '../systems/craftRecipes';
+import { craftGroups, craftInputOf, craftMaterials, materialLabel } from '../systems/craftRecipes';
+import { useLocks } from '../store/lockStore';
 import { inspectLearnedRecipe, learnedIssue, productOf } from '../systems/craftLearned';
 import { learnedPractice } from '../systems/craftSession';
 import { alchemyEnergy, quoteAlchemy } from '../systems/alchemyCraft';
@@ -108,7 +109,12 @@ function CraftBill({ session }: { session: CraftSession }) {
           stability: '稳定复现，已有同档同品级记录时沿用其效果' })[session.learned.recipe.specialty]}</p>}
       <details open={session.inputs.length <= 4}>
         <summary>材料尚未扣除 · 确认后{inscribe ? '保留本体，消耗辅料' : '消耗材料'} {inputTotalQty(session.inputs) - Number(inscribe)} 件</summary>
-        <p>{session.inputs.map(i => `${i.name}${i.gradeDesc ? '（' + i.gradeDesc + '）' : ''} ×${i.qty}`).join('、')}</p>
+        {session.inputs.map(i => <p key={i.itemId}>
+          {materialLabel(i)} ×{i.qty}
+          {(i.sources?.length ?? 0) > 1 && <small className="block text-dim">
+            {craftMaterials([i]).map(p => p.itemId + ' ×' + p.qty).join('、')}
+          </small>}
+        </p>)}
       </details>
     </div>
   );
@@ -119,6 +125,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const session = useCraft((s) => s.session);
   const items = useItems((s) => s.items);
   const coin = useItems((s) => s.currency.乐园币);
+  const locks = useLocks(s => s.locks);
+  const stock = useMemo(() => ({ items, locks }), [items, locks]);
   // 配方校验读取角色当前的熟练度与改良方向，变化时同步刷新。
   useCharacters(s => s.characters.B1?.subProfessions);
   const target = session.learned;
@@ -128,8 +136,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   useSubProfTree(s => original && s.progress.B1?.alchemy);
   const quote = session.alchemyQuote ?? quoteAlchemy(target);
   const formula = quote && alchemyFormula(quote.id);
-  const view = useMemo(() => target && inspectLearnedRecipe(target.profession, target.recipe, items,
-    config.enabledModes), [target, items, config.enabledModes]);
+  const view = useMemo(() => target && inspectLearnedRecipe(target.profession, target.recipe, stock.items,
+    config.enabledModes), [target, stock, config.enabledModes]);
   const issue = learnedIssue(session, items);
 
   const [showAll, setShowAll] = useState(false);
@@ -157,14 +165,14 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   }, [session.modeId, showBook]);
 
   const pickable = useMemo(() => {
-    const stagedIds = new Set(session.inputs.map(i => i.itemId));
+    const stagedIds = new Set(session.inputs.flatMap(i => i.sources?.map(s => s.itemId) ?? [i.itemId]));
     const term = q.trim().toLowerCase();
-    return items.filter(it =>
-      availableForCraft(it) && !stagedIds.has(it.id) &&
+    return craftGroups(stock.items.filter(it =>
+      !stagedIds.has(it.id) &&
       (showAll || mode.prefCats.length === 0 || mode.prefCats.includes(it.category)) &&
-      (!term || [it.name, it.subType, it.category, it.gradeDesc].some(v => v?.toLowerCase().includes(term)))
-    );
-  }, [items, showAll, q, mode, session.inputs]);
+      (!term || [it.name, it.subType, it.category, it.gradeDesc, it.effect].some(v => v?.toLowerCase().includes(term)))
+    ));
+  }, [stock, showAll, q, mode, session.inputs]);
 
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2600); };
 
@@ -172,7 +180,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   function addAllPickable() {
     if (busy || pickable.length === 0) return;
     const batch = pickable.slice(0, BULK_CAP);
-    useCraft.getState().addInputs(batch.map(it => craftInputOf(it)));
+    useCraft.getState().addInputs(batch.map(rows => craftInputOf(rows[0], 1, rows)));
     flash(pickable.length > BULK_CAP
       ? `已投入 ${batch.length} 种材料，各 1 件。可再点一次续投。`
       : `已投入 ${batch.length} 种材料，各 1 件。可在投料台调整数量。`);
@@ -340,15 +348,20 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                   {pickable.length === 0 && <ForgeEmpty compact id="backpack" heading={q ? '没有匹配的材料' : '没有可投入的材料'}>
                     {!showAll && <button className="text-god" onClick={() => setShowAll(true)}>显示全部物品</button>}
                   </ForgeEmpty>}
-                  {pickable.map((it) => (
-                    <button key={it.id} disabled={mode.id === 'salvage' && session.inputs.length > 0}
-                      onClick={() => useCraft.getState().addInput(craftInputOf(it))}
+                  {pickable.map(rows => {
+                    const it = rows[0];
+                    return <button key={it.id} title={materialLabel(it)} disabled={mode.id === 'salvage' && session.inputs.length > 0}
+                      onClick={() => useCraft.getState().addInput(craftInputOf(it, 1, rows))}
                       className="forge-part">
-                      <span className="text-[13px] text-slate-200 truncate flex-1">{it.name}</span>
+                      <span className="text-[13px] text-slate-200 truncate flex-1">{it.name}
+                        {it.effect && <small className="block truncate text-dim">{it.effect}</small>}
+                      </span>
                       {it.gradeDesc && <span className="text-xs text-god truncate">{it.gradeDesc}</span>}
-                      <span className="text-[11px] text-dim/50 shrink-0">×{it.quantity}</span>
-                    </button>
-                  ))}
+                      <span className="text-[11px] text-dim/70 shrink-0">
+                        {rows.length > 1 && rows.length + ' 组 · '}×{rows.reduce((n, row) => n + row.quantity, 0)}
+                      </span>
+                    </button>;
+                  })}
                 </div>
               </div>
 
@@ -368,7 +381,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                         {quote.variant && quote.variant + '版 · '}预留 {quote.ep} EP{quote.variant === '改良' && ' · 法力九折'}{quote.quick && ' · 快速制造八折'}</p>
                       <p>按图核定，无需 AI。确认入库时扣除法力和投料，瑕疵及失败仅产生废料。</p>
                     </>}
-                    <p>{view.materials.length ? view.materials.map(m => m.name + ' ' + m.available + '/' + m.qty).join('　') :
+                    <p>{view.materials.length ? view.materials.map(m => materialLabel(m) + ' ' + m.available + '/' + m.qty).join('　') :
                       '原用料 · ' + (target.recipe.materials || '无明确数量，请手动选料')}</p>
                     {target.recipe.specialty && <p>专精 · {({ economy: '节材，首项原用量达到两件的材料少用一件', potency: '增效', stability: '稳定复现，沿用同档同品级成功品效果' })[target.recipe.specialty]}</p>}
                     {issue && !!view.reason && <p className="text-amber-300">{view.reason}</p>}
@@ -384,7 +397,10 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                   {!target && session.inputs.length === 0 && <ForgeEmpty compact id="craft" heading="从材料库选择材料">{mode.blurb}</ForgeEmpty>}
                   {session.inputs.map((inp) => (
                     <div key={inp.itemId} className="forge-staged">
-                      <span className="text-[13px] text-slate-200">{inp.name} <small className="text-god">{inp.gradeDesc}</small></span>
+                      <span className="text-[13px] text-slate-200" title={materialLabel(inp)}>{inp.name} <small className="text-god">{inp.gradeDesc}</small>
+                        {inp.effect && <small className="block truncate text-dim">{inp.effect}</small>}
+                        {(inp.sources?.length ?? 0) > 1 && <small className="block text-god">本次取用 {craftMaterials([inp]).length} 组</small>}
+                      </span>
                       <div className="forge-stepper">
                         {mode.id === 'salvage' ? <span>×1</span> : <>
                           <button title="减少投入数量" disabled={inp.qty <= 1} onClick={() => useCraft.getState().setInputQty(inp.itemId, inp.qty - 1)} className="bg-panel2 text-dim disabled:opacity-40">−</button>

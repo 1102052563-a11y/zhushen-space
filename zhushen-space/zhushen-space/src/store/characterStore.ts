@@ -146,7 +146,7 @@ export interface Recipe {
   alchemyId?: string;
   smithId?: string;
   specialty?: 'potency' | 'economy' | 'stability';
-  craftSpec?: { inputs: { name: string; qty: number; category?: string; subType?: string; gradeDesc?: string }[] };
+  craftSpec?: { inputs: { name: string; qty: number; category?: string; subType?: string; gradeDesc?: string; effect?: string }[] };
   mvuEvoTier?: number;  // MVU 分轮质变已完成的职业档序，旧存档缺省为尚未处理
   id: string;          // 唯一编号（按 id/name upsert）
   name: string;        // 自定义配方名（自动手枪图纸 / 治疗药剂药方）

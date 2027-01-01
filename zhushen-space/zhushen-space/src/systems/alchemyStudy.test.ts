@@ -2,7 +2,8 @@ import { beforeEach, afterEach, vi, expect, it } from 'vitest'
 import { useCharacters } from '../store/characterStore'
 import { usePlayer } from '../store/playerStore'
 import { useMisc } from '../store/miscStore'
-import { useItems } from '../store/itemStore'
+import { useItems,type InventoryItem } from '../store/itemStore'
+import { useLocks,lkItemField } from '../store/lockStore'
 import { useCraft } from '../store/craftStore'
 import { useGame } from '../store/gameStore'
 import { subProfMastery, useSubProfTree, migrateSubProfTreeProgress } from '../store/subProfTreeStore'
@@ -12,7 +13,7 @@ import { createWorkshop } from './craftSession'
 import { playerMaxEp } from './playerVitals'
 import { allTreePool } from './treePool'
 
-const reset=[useCharacters,useItems,useSubProfTree,useGame,useMisc,useCraft,usePlayer].map(st=>{
+const reset=[useCharacters,useItems,useSubProfTree,useGame,useMisc,useCraft,usePlayer,useLocks].map(st=>{
   const orig=st.getState()
   return ()=>st.setState(orig as never,true)
 })
@@ -36,6 +37,62 @@ async function make(id:string){
   expect(w.confirmCraft()).toEqual({ok:true})
 }
 const first='低级精神力炸弹'
+const raw=(id:string,gradeDesc='白色',qty=2):InventoryItem=>({
+  id,name:'灵魂结晶（小）',category:'材料',gradeDesc,quantity:qty,equipped:false,addedAt:1,
+  effect:'工坊材料 · 炼金原典',tags:['炼金材料'],
+})
+function paidCourse(items:InventoryItem[]){
+  act('enter')
+  const s=alchemyDraft()
+  s.flags.push('择敌','撤销指令')
+  saveAlchemy(s,'第二层')
+  useItems.setState({items})
+  return studyOptions().actions.find(a=>a.id==='second:true')!
+}
+it('研习同名材料先选品级与实际编号，锁定、异名和装备不能冒充材料',()=>{
+  useLocks.getState().lock(lkItemField('field','effect'),'不可动')
+  const a=paidCourse([raw('first','蓝色'),raw('selected'),raw('field'),{...raw('lock'),locked:true},
+    {...raw('alt'),name:'灵魂结晶（-小）'},{...raw('sword'),category:'武器'}])
+  expect(a.candidates?.map(i=>i.id)).toEqual(['first','selected'])
+  expect(()=>act('second:true')).toThrow(/选择/)
+  const before=useItems.getState().currency.乐园币
+  const item=useItems.getState().items[1]
+  commitStudy(a.id,alchemyState()!.revision,item)
+  expect(useItems.getState().items.map(i=>i.quantity)).toEqual([2,1,2,2,2,2])
+  expect(useItems.getState().currency.乐园币).toBe(before-10000)
+})
+it.each(['替换','锁定','重复'])('研习选择后实物发生%s，不能换扣另一组或扣费',change=>{
+  const a=paidCourse([raw('first'),raw('old')])
+  const original=a.candidates![1]
+  if(change==='替换')useItems.getState().updateItem('old',{gradeDesc:'蓝色'})
+  if(change==='锁定')useLocks.getState().lock(lkItemField('old','quantity'),2)
+  // 直接注入损坏旧档，绕过常规写入时的重复编号整理。
+  if(change==='重复')useItems.getState().items.push({...original})
+  const before=useItems.getState()
+  expect(()=>commitStudy(a.id,alchemyState()!.revision,original)).toThrow()
+  expect(useItems.getState().currency).toEqual(before.currency)
+  expect(useItems.getState().items).toEqual(before.items)
+  expect(alchemyState()?.flags).not.toContain('药剂基础')
+})
+it('领料能跨越满组，并且只填同品级同效果组',()=>{
+  act('enter');act('primer');act('learn:'+first)
+  const old={...raw('white','白色',9998),name:'念辉'}
+  useItems.setState({items:[{...old,id:'blue',gradeDesc:'蓝色'},{...old,id:'effect',effect:'试料'},old]})
+  act('gift:'+first)
+  const rows=useItems.getState().items.filter(i=>i.name==='念辉')
+  expect(rows.map(i=>i.quantity)).toEqual([9998,9998,9999,1])
+  expect(new Set(rows.map(i=>i.id)).size).toBe(4)
+  expect(rows[3]).toMatchObject({gradeDesc:'白色',effect:old.effect})
+})
+it('购买一炉时第二项入库失败，完整撤销已收材料与费用',()=>{
+  act('enter');act('primer');act('learn:'+first)
+  const before=useItems.getState()
+  const add=before.addItem
+  useItems.setState({addItem:(item,...args)=>{if(item.name!=='念辉')add(item,...args)}})
+  expect(()=>act('buy:1:'+first)).toThrow(/入库/)
+  expect(useItems.getState().items).toEqual(before.items)
+  expect(useItems.getState().currency).toEqual(before.currency)
+})
 it('旧档空白预览、剧情与战斗均不入职，课程指令不能跳过手选',()=>{
   expect(studyOptions().actions.map(a=>a.id)).toEqual(['enter','mentor'])
   expect(alchemyStory('请药师翻开炼金秘典')).toBe('')
@@ -116,7 +173,13 @@ it('造物激活与召回使用同一批号，实战和外勤共扣三次，不�
   const s=alchemyDraft();s.flags.push('树贤者');saveAlchemy(s,'授业')
   act('learn:炼金渡鸦');act('buy:2:炼金渡鸦');await make('炼金渡鸦')
   const item=useItems.getState().items.find(i=>i.alchemy)!
-  act('equip:'+item.id);act('scout');act('reconnect');act('recall')
+  act('equip:'+item.id);act('scout');act('reconnect')
+  const stocked=useItems.getState().items
+  useItems.setState({items:[...stocked,{...item,id:'conflict'}]})
+  expect(()=>act('recall')).toThrow(/批号/)
+  expect(alchemyState()?.companion?.uses).toBe(1)
+  useItems.setState({items:stocked})
+  act('recall')
   const after=useItems.getState().items.filter(i=>i.alchemy)
   expect(after.length).toBe(1)
   expect(after[0].alchemy?.batch).toBe(item.alchemy?.batch)

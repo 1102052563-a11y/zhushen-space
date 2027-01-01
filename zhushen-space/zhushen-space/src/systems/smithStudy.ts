@@ -1,4 +1,4 @@
-import { useItems, ITEM_GRADES } from '../store/itemStore'
+import { useItems, ITEM_GRADES, canStackItems } from '../store/itemStore'
 import { useCharacters, nameEq, SUBPROF_TIERS } from '../store/characterStore'
 import { useSubProfTree, subProfMastery } from '../store/subProfTreeStore'
 import { isLockedKey,lkItemField } from '../store/lockStore'
@@ -68,11 +68,17 @@ export function smithStock(s:SmithState,level:number){
     for(const m of p.materials)names.add(m.name)
   return Array.from(names).map(name=>{
     const grade=1+2*(SMITH_PLANS.find(p=>!p.legacy&&p.materials.some(m=>nameEq(m.name,name)))?.tier??0)
-    return {name,grade,price:Math.max(20,Math.ceil(gradeMidPark(grade,'材料')*1.2))}
+    const supplyItem=workshopMaterial(name,grade)
+    const available=stock().filter(it=>it.name===name&&availableForCraft(it)&&canStackItems(it,supplyItem))
+      .reduce((n,it)=>n+it.quantity,0)
+    return {name,grade,available,price:Math.max(20,Math.ceil(gradeMidPark(grade,'材料')*1.2))}
   })
 }
+function workshopMaterial(name:string,grade:number,quantity=1){
+  return {category:'材料' as const,name,gradeDesc:ITEM_GRADES[grade-1],quantity,equipped:false,tags:['锻造用料'],effect:'锻造工坊用料'}
+}
 function material(name:string,grade:number,quantity=1){
-  addProduct({category:'材料',name,gradeDesc:ITEM_GRADES[grade-1],quantity,equipped:false,tags:['锻造用料'],effect:'锻造工坊用料'})
+  addProduct(workshopMaterial(name,grade,quantity))
 }
 const examReady=(s:SmithState,i:number)=>s.flags.includes(examFlag[i])||
   (i===1&&s.flags.includes('repair'))||(i===2&&(s.works.repair?.length??0)>1)||
@@ -249,9 +255,12 @@ export function smithAct(rev:number,kind:string,key='',value='',extra=''){
         if(b.alt)throw Error('已有并行版本，可切换或先归档旧稿')
         const next:SmithDraft={name:b.name,materials:b.materials,category:b.category,effect:b.effect,source:b.source,description:b.description,intent:b.intent}
         if(value==='replace'){
-          const it=stock().find(x=>x.id===extra&&availableForCraft(x)&&x.category==='材料')
-          if(progress<40||level<1||!it||!isSubstitute(b,it.name))throw Error('熟练档及单图 40 可换用一种同系主材')
-          next.materials=b.materials.map((m,i)=>i===0?{name:it.name,qty:m.qty}:m)
+          const rows=stock().filter(x=>x.id===extra),it=rows[0]
+          if(progress<40||level<1||rows.length!==1||!availableForCraft(it)||it.category!=='材料'||!isSubstitute(b,it.name))
+            throw Error('熟练档及单图 40 可换用一种同系主材')
+          // 改型记住玩家选定的材料规格，后续同规格库存允许补充、换组。
+          next.materials=b.materials.map((m,i)=>i===0?{name:it.name,qty:m.qty,category:it.category,
+            gradeDesc:it.gradeDesc??'',subType:it.subType??'',effect:it.effect??''}:m)
         }else if(value==='variant'||value==='seal'){
           const p=smithAvailablePlans().find(x=>x.effect===extra&&x.category===b.category&&b.effect!==x.effect)
           if(!p||level<2||progress<70)throw Error('专家及单图 70 后可选同部位的已学工艺')

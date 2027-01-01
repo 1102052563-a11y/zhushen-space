@@ -155,19 +155,20 @@ it('玩家指定成品名和主材，命名稿只绘一份，拒绝替换材料�
   expect(smithState()?.blueprints).toHaveLength(0)
 })
 
-it('授权只发送最多24种可用材料名和单堆数量；提交再查库存与修改后的配比', async () => {
+it('授权只发送最多24种材料名和同属性合计数量，提交再查库存与修改后的配比', async () => {
   learn()
   cfg().setRecipeAi({enabled:true,inventory:true})
   useItems.setState({items:[metal,{...wood,locked:true}]})
   await expect(run()).rejects.toThrow('背包')
   expect(mock()).not.toHaveBeenCalled()
-  const items=[metal,wood,{...wood,id:'locked',name:'寄存材料',locked:true},
+  const items=[{...metal,quantity:1},{...metal,id:'second',quantity:1},wood,
+    {...wood,id:'locked',name:'寄存材料',locked:true},
     ...Array.from({length:28}, (_,i) => ({...metal,id:'m'+i,name:'金属'+i}))]
   useItems.setState({items})
   const batch = await run()
   const stock = JSON.parse(mock().mock.calls[0][1][1].content).stock
   expect(stock).toHaveLength(24)
-  expect(stock[0]).toEqual({name:'精铁锭',qty:4})
+  expect(stock[0]).toEqual({name:'精铁锭',qty:2})
   expect(JSON.stringify(stock)).not.toMatch(/寄存材料|隐私字段|金属27/)
   const draft = batch.drafts[0]
   expect(() => batch.accept([{index:0,draft:{...draft,materials:[row.materials[0],{name:'星金',qty:1}]}}])).toThrow('授权清单')

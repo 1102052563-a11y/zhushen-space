@@ -1,4 +1,4 @@
-import { useItems, ITEM_GRADES, equipmentGradeNumber as rank, splitAffixEntries, type InventoryItem } from '../store/itemStore'
+import { useItems, ITEM_GRADES, equipmentGradeNumber as rank, splitAffixEntries, canStackItems, type InventoryItem } from '../store/itemStore'
 import { useCombat } from '../store/combatStore'
 import { useCraft } from '../store/craftStore'
 import { useEnhance } from '../store/enhanceStore'
@@ -6,13 +6,13 @@ import { isLockedKey, lkItemField } from '../store/lockStore'
 import { useSkillTree } from '../store/skillTreeStore'
 import { useSubProfTree } from '../store/subProfTreeStore'
 import { SUBPROF_TIERS } from '../store/characterStore'
-import { availableForCraft } from './craftRecipes'
+import { craftMaterials } from './craftRecipes'
 import { inferArmorSlot } from './equipSlots'
 import { potentialLeft, planCraftPayment } from './equipCraft'
 import { isBoundScythe } from './molianBinding'
 import { isBrokenDurability } from './mvu/itemLifecycle'
 import { gradeMidPark } from './itemPricing'
-import { payManufacturing, addProduct, consumeMaterials, type Material } from './manufacturingCommon'
+import { payManufacturing, addProduct, consumeMaterials, isMaterialAvailable, materialFingerprint, type Material } from './manufacturingCommon'
 import { runStateTransaction } from './stateTransaction'
 import { recordPanelFact } from './panelHistory'
 import { recordSmithWork, smithActive, smithAvailablePlans, smithState, smithTier } from './smith'
@@ -26,7 +26,7 @@ export const WORK_MODES = {
   repair: { title: '耐久修复', tier: 0, note: '新手单次最多修复上限的四分之一，熟练可整修。破损复原需专家与同档结构料。' },
   maintain: { title: '保养', tier: 0, note: '保养只防一次委托环境磨损，不恢复当前耐久。战地衬片需要熟练。' },
   salvage: { title: '拆件回收', tier: 1, note: '定向拆件只取一份同档废钢。若想随机回收多种材料，请用工坊「分解提炼」。要保留词缀，请去强化所「精髓提取」。' },
-  melt: { title: '熔炼备坯', tier: 1, note: '三份同档同名金属回料熔成一份回收坯。可作同档结构料，不代替命名核心。' },
+  melt: { title: '熔炼备坯', tier: 1, note: '三份同名、同品级、同属性的金属回料熔成一份回收坯。优先用所选堆，其余按背包顺序补足。' },
   reforge: { title: '单件改型', tier: 2, note: '消耗 3 点装备潜力和同档结构料，替换一项工艺。传说级及以上需大师保名重铸。' },
   fuse: { title: '双件熔锻', tier: 3, note: '消耗主件 5 点潜力，副件须同部位、同档或低一档。只迁入一项工艺，副件永久消耗。' },
   restore: { title: '原伤修复', tier: 4, note: '仅按原伤存根还原该件受损工艺，需同档同源件。不能恢复已销毁物品或解除腐化。' },
@@ -127,8 +127,9 @@ export function smithWorkEffects(charId: string, it: Item) {
 }
 
 export function smithWorkSupplies(mode: WorkMode, it: Item, list = inventory()) {
+  const busy = assignedItems()
   return list.filter(x => {
-    if (x.id === it.id || !availableForCraft(x) || reserved(x) || isPinned(x,'quantity')) return false
+    if (x.id === it.id || !isMaterialAvailable(x) || reserved(x) || busy.has(x.id)) return false
     if (mode === 'fuse') return x.category === it.category && !!x.smith?.effect && x.smith.effect !== it.smith?.effect
     if (mode === 'maintain') return (x.category === '材料' || x.category === '消耗品') &&
       (x.name === '战地衬片' || x.name === (it.category === '武器' ? '刃油' : '护具油'))
@@ -139,13 +140,16 @@ export function smithWorkSupplies(mode: WorkMode, it: Item, list = inventory()) 
   })
 }
 
+function assignedItems() {
+  return new Set(craftMaterials(useCraft.getState().session.inputs).map(x=>x.itemId))
+}
 function checkItem(it: Item, consume: boolean) {
   if (!it.id || inventory().filter(x => x.id === it.id).length !== 1) die('物品编号重复，请先核对背包。')
   if (isBoundScythe(it)) die('魔镰传承绑定物不可入炉。')
-  if (!availableForCraft(it) || reserved(it) || (gear(it) && it.quantity !== 1))
-    die('请先卸下并解锁单件装备。借件、寄存、封签及隐藏物品不可用。')
   if (isPinned(it,'quantity') || (!consume && isPinned(it,'smith'))) die('物品字段已锁定，请先解除对应锁定。')
-  if (useCraft.getState().session.inputs.some(x => x.itemId === it.id)) die('该物品已在工坊投料，请先撤出。')
+  if (!isMaterialAvailable(it) || reserved(it) || (gear(it) && it.quantity !== 1))
+    die('请先卸下装备并解除锁定。借件、寄存、封签及隐藏物品不可用。')
+  if (assignedItems().has(it.id)) die('该物品已在工坊投料，请先撤出。')
   if (useEnhance.getState().session?.itemId === it.id) die('请先结束该件装备的强化。')
   if (it.craft?.bricked || /^(?:已)?(?:损毁|报废)$/.test(it.durability?.trim() ?? '')) die('该物已损毁，无法加工。')
   if (consume && (it.id === blade() || it.equipSet || it.gems?.length || it.alchemy || it.craft?.corrupted))
@@ -153,21 +157,23 @@ function checkItem(it: Item, consume: boolean) {
 }
 function material(it: Item, qty: number): Material {
   checkItem(it,true)
-  return {itemId:it.id, name:it.name, category:it.category, gradeDesc:it.gradeDesc, qty}
+  return {itemId:it.id, name:it.name, category:it.category, gradeDesc:it.gradeDesc, qty, itemFingerprint:materialFingerprint(it)}
 }
 // 旧档分散在数个堆的废料可共用一炉。指定堆优先，其余按背包次序选取，确认前逐项公示。
 function meltBatch(first: Item) {
-  const inputs: Material[] = []
-  let remaining = 3
-  for (const it of [first, ...inventory().filter(x => x !== first && x.name === first.name && scrap(x) && rank(x) === rank(first))]) {
-    if (it !== first && (!availableForCraft(it) || isPinned(it,'quantity') || reserved(it) ||
-        useCraft.getState().session.inputs.some(x => x.itemId === it.id))) continue
+  const inputs=[material(first,Math.min(3,first.quantity))]
+  const busy = assignedItems()
+  let remaining = 3 - inputs[0].qty
+  if (!remaining) return inputs
+  for (const it of inventory()) {
+    if (it === first || it.name !== first.name || busy.has(it.id) || !isMaterialAvailable(it) ||
+        reserved(it) || !canStackItems(first,it)) continue
     const qty = Math.min(remaining,it.quantity)
     inputs.push(material(it,qty))
     remaining -= qty
     if (!remaining) return inputs
   }
-  return die('请备齐同档同名的金属回料 3 份。')
+  return die('请备齐同名、同品级、同属性的金属回料 3 份。')
 }
 function requireTier(tier: number, minimum: number) {
   if (tier < minimum) die('需要达到锻造' + SUBPROF_TIERS[minimum] + '。')
@@ -307,10 +313,10 @@ function openOrder(charId: string, order: SmithWorkOrder) {
 }
 
 // 预览只保留在当前会话。确认重新报价并核对所属存档与原件引用，拒绝重放、切档或换料。
-const pending = new WeakMap<SmithWorkQuote, {items: Item[]; progress: unknown}>()
+const pending = new WeakMap<SmithWorkQuote, {items: Item[]; progress: unknown; materials: string}>()
 export function quoteSmithWork(charId: string, input: SmithWorkOrder) {
-  const {quote} = openOrder(charId, Object.freeze({...input}))
-  pending.set(quote,{items:inventory(), progress:useSubProfTree.getState().progress[charId]})
+  const {quote, consume} = openOrder(charId, Object.freeze({...input}))
+  pending.set(quote,{items:inventory(), progress:useSubProfTree.getState().progress[charId], materials:JSON.stringify(consume)})
   return Object.freeze(quote)
 }
 export function commitSmithWork(before: SmithWorkQuote) {
@@ -320,7 +326,8 @@ export function commitSmithWork(before: SmithWorkQuote) {
     throw Error('背包、进度或工单已变化，请重新预览。')
   return runStateTransaction(source, () => {
     const {quote, main, patch, product, consume} = openOrder(before.owner, before.order)
-    if (JSON.stringify(quote) !== JSON.stringify(before)) throw Error('报价已变化，请重新确认。')
+    if (JSON.stringify(quote) !== JSON.stringify(before) || JSON.stringify(consume) !== saved.materials)
+      throw Error('报价已变化，请重新确认。')
     if (quote.soulDelta) payManufacturing('灵魂钱币', quote.soulDelta, source)
     if (quote.parkDelta) payManufacturing('乐园币', quote.parkDelta, source)
     if (consume.length) consumeMaterials(consume,false)

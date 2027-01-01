@@ -1,4 +1,7 @@
 import { runStateTransaction } from '../systems/stateTransaction';
+import { gemMaterial, settleGemSynthesis } from '../systems/gemSettlement';
+import { commitProduction, consumeMaterials, isMaterialAvailable, manufacturingError } from '../systems/manufacturingCommon';
+import { useLocks } from '../store/lockStore';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { generationScope } from '../systems/generationDiagnostics';
 import { PanelMark } from './PanelChrome';
@@ -11,7 +14,7 @@ import {
 } from '../store/itemStore';
 import {
   generateGemShop, gemFromItem, itemFromGem, gemFitsSlot, isHighGem,
-  applyGemsToEffect, drillCost, drillRate, synthesizeGem, stabilizerCost,
+  applyGemsToEffect, drillCost, drillRate, stabilizerCost,
   makeCustomGem, parseGeneratedGems, GEM_GEN_PROMPT, GEM_SLOTS,
   type GeneratedGem, type SynthResult,
 } from '../systems/gemEngine';
@@ -42,7 +45,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const items          = useItems((s) => s.items);
   const currency       = useItems((s) => s.currency);
   const addItem        = useItems((s) => s.addItem);
-  const removeItem     = useItems((s) => s.removeItem);
+  useLocks(s => s.locks);
   const updateItem     = useItems((s) => s.updateItem);
   const adjustCurrency = useItems((s) => s.adjustCurrency);
   const dropSettings   = useEnhance((s) => s.settings);
@@ -82,7 +85,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast((t) => (t === m ? '' : t)), 1900); };
 
   const equips  = items.filter((it) => EQUIP_CATS.includes(it.category) && !isLoanItem(it));
-  const bagGems = items.filter((it) => it.category === '宝石');
+  const bagGems = items.filter((it) => it.category === '宝石' && isMaterialAvailable(it));
   const activeSets = activeGemSets(items.filter((it) => it.equipped), gemSetDefs);   // 已装备装备上激活的套装（跨装备统计）
   // 套装编辑助手（inline·避免定义子组件破坏输入法）
   const patchSet = (key: string, patch: Partial<GemSetDef>) => { const cur = gemSetDefs.find((x) => x.key === key); if (cur) gsUpsert({ ...cur, ...patch }); };
@@ -130,17 +133,24 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     flash(`已购入 ${g.item.name}`);
   });
 
-  const socket = (equip: InventoryItem, gem: InventoryItem) => runStateTransaction('宝石镶嵌', () => {
+  const socket = (equip: InventoryItem, gem: InventoryItem) => {
     if (!isHome) return flash('⚠ 仅乐园内可镶嵌');
     const max = socketsOf(equip);
     const cur = equip.gems ?? [];
     if (cur.length >= max) return flash(max === 0 ? '该装备无镶嵌孔' : '孔位已满（需打孔石扩孔）');
     if (!gemFitsSlot(equip.category, gem.gemSlot)) return flash(`✗ 该宝石仅可镶嵌于「${gem.gemSlot}」`);
     const newGems = [...cur, gemFromItem(gem)];
-    updateItem(equip.id, { gems: newGems, effect: applyGemsToEffect(equip.effect, newGems) });
-    removeItem(gem.id);
+    const receipt = commitProduction('宝石镶嵌', () => {
+      const matches = useItems.getState().items.filter(row => row.id === equip.id);
+      if (matches.length !== 1 || matches[0] !== equip) throw Error('装备已变化，请重新选择。');
+      consumeMaterials([gemMaterial(gem)], false);
+      updateItem(equip.id, { gems: newGems, effect: applyGemsToEffect(equip.effect, newGems) });
+      if (useItems.getState().items.find(row => row.id === equip.id)?.gems?.length !== newGems.length)
+        throw Error('镶嵌未生效。');
+    });
+    if (!receipt.ok) return flash(receipt.error);
     flash(`✓ 已镶嵌 ${gem.name}`);
-  });
+  };
 
   const unsocket = (equip: InventoryItem, idx: number, safe: boolean) => runStateTransaction('宝石取出', () => {
     if (!isHome) return flash('⚠ 仅乐园内可剥离');
@@ -181,8 +191,8 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const [synthResult, setSynthResult] = useState<SynthResult | null>(null);
   const synthFilled = synthSlots.filter(Boolean) as InventoryItem[];
   const synthTier = synthFilled[0]?.gradeDesc ?? null;
-  const synthPlacedIds = new Set(synthFilled.map((g) => g.id));
-  const synthBag = bagGems.filter((g) => !synthPlacedIds.has(g.id));
+  const remaining = (gem: InventoryItem) => gem.quantity - synthFilled.filter(g => g.id === gem.id).length;
+  const synthBag = bagGems.filter(gem => remaining(gem) > 0);
   const synthReady = isHome && synthFilled.length === 3 && (!useStab || !synthTier || currency.乐园币 >= stabilizerCost(synthTier));
 
   const placeSynth = (gem: InventoryItem) => {
@@ -192,20 +202,16 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     setSynthSlots((s) => s.map((x, j) => (j === idx ? gem : x)));
     setSynthResult(null);
   };
-  const doSynth = () => runStateTransaction('宝石合成', () => {
+  const doSynth = () => {
     if (!isHome) return flash('⚠ 仅乐园内可合成');
-    const gems = synthSlots.filter(Boolean) as InventoryItem[];
-    if (gems.length !== 3) return flash('需 3 颗宝石');
-    if (!gems.every((g) => g.gradeDesc === gems[0].gradeDesc)) return flash('3 颗必须同品级');
-    if (useStab) { const c = stabilizerCost(gems[0].gradeDesc); if (currency.乐园币 < c) return flash('稳定剂乐园币不足'); adjustCurrency('乐园币', -c, '宝石·合成稳定剂'); }
-    const res = synthesizeGem(gems, useStab);
-    gems.forEach((g) => removeItem(g.id));
-    addItem(res.gem.item);
+    let res: SynthResult;
+    try { res = settleGemSynthesis(synthFilled, useStab); }
+    catch (error) { return flash(manufacturingError(error)); }
     setSynthResult(res);
     setSynthSlots([null, null, null]);
     setUseStab(false);
     flash(res.mutated ? `🎲 突变产出 ${res.gem.item.name}` : `🔒 合成 ${res.gem.item.name}`);
-  });
+  };
 
   const TabBtn = ({ k, label }: { k: 'shop' | 'socket' | 'synth' | 'sets' | 'custom'; label: string }) => (
     <button onClick={() => setTab(k)}
@@ -480,7 +486,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                       className={`text-left rounded-lg border p-2 ${can ? (high ? 'border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10' : 'border-edge hover:bg-panel/50') : 'border-edge/60 opacity-45 cursor-not-allowed'}`}>
                       <div className="flex items-center gap-1.5">
                         <span className="text-base">💎</span>
-                        <span className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.gradeDesc)}`}>{gem.name}</span>
+                        <span className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.gradeDesc)}`}>{gem.name} · {gem.gradeDesc} ×{remaining(gem)}</span>
                       </div>
                       <div className={`text-[11.5px] leading-snug mt-0.5 ${high ? 'text-amber-200/85' : 'text-slate-200/80'}`}>{gem.effect}</div>
                     </button>

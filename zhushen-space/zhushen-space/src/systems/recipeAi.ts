@@ -7,7 +7,7 @@ import { alchemyState, BASE, PHARM, register } from './alchemy'
 import { ALCHEMY_FORMULAS } from './alchemyCatalog'
 import { apiChatFallback } from './apiChat'
 import { inspectLearnedRecipe, learnedMode, ownedRecipe, productOf, recipeParts } from './craftLearned'
-import { availableForCraft } from './craftRecipes'
+import { craftGroups } from './craftRecipes'
 import { validateGeneration } from './generationDiagnostics'
 import { parseLastObjectReply } from './modelJson'
 import { recordPanelFact } from './panelHistory'
@@ -102,11 +102,16 @@ function reservedNames() {
 
 function availableStock() {
   const stock = new Map<string, number>()
-  for (const item of useItems.getState().items) {
-    if (!availableForCraft(item) || !['材料', '灵药'].includes(item.category) ||
+  const groups = craftGroups(useItems.getState().items)
+  const count = new Map<string, number>()
+  for (const [item] of groups) count.set(item.name, (count.get(item.name) ?? 0) + 1)
+  for (const rows of groups) {
+    const item = rows[0]
+    if (count.get(item.name) !== 1 || !['材料', '灵药'].includes(item.category) ||
         !cleanName(item.name) || /或|任选|任意|若干|适量|替代|可选|至少|以上/.test(item.name)) continue
-    if (stock.size < 24 || stock.has(item.name))
-      stock.set(item.name, Math.max(stock.get(item.name) ?? 0, item.quantity))
+    const total = rows.reduce((n, it) => n + it.quantity, 0)
+    if (Number.isSafeInteger(total)) stock.set(item.name, total)
+    if (stock.size === 24) break
   }
   return stock
 }

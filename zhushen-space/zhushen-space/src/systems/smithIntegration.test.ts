@@ -109,6 +109,41 @@ async function forge(id:string){
   return made[0]
 }
 
+it('指定研究替代料保留品级与效果，按图锻造只跨同属性的多堆扣除',async()=>{
+  enrollSmith()
+  learn('forge-02')
+  const old=smithRecipe('forge-02')!
+  useCharacters.getState().bumpRecipe('B1',SMITH_JOB,old.id,40)
+  useSubProfTree.setState(st=>({progress:{B1:{...st.progress.B1,bonusMastery:{锻造:50}}}}))
+  const steel:InventoryItem={id:'steel',name:'回收坯',category:'材料',gradeDesc:'白色',effect:'防锈',quantity:1,equipped:false,tags:[],addedAt:1}
+  const stock=[{...steel,id:'high',gradeDesc:'蓝色',quantity:4},{...steel,id:'magic',effect:'魔抗',quantity:4},
+    steel,{...steel,id:'extra'},{...steel,id:'leather',name:'皮革'}]
+  useItems.setState({items:stock})
+  smithAct(smithState()!.revision,'research','forge-02','replace',steel.id)
+  smithAct(smithState()!.revision,'research','forge-02','switch')
+  const recipe=smithRecipe('forge-02')!
+  expect(recipeParts(recipe)[0]).toMatchObject({name:'回收坯',qty:2,gradeDesc:'白色',effect:'防锈',category:'材料'})
+  expect(craft().prepareLearned(SMITH_JOB,recipe.id)).toBeUndefined()
+  const ws=createWorkshop()
+  expect(await ws.runCraftPhase()).toEqual({ok:true})
+  expect(ws.confirmCraft()).toEqual({ok:true})
+  expect(bag().items).toMatchObject([stock[0],stock[1],{name:'折沿护肩',quantity:1,smith:{revision:2}}])
+  const changes=bag().panelEvents.filter(e=>e.source==='合成入库').at(-1)!.items
+  expect(changes.map(c=>[c.id,c.delta])).toEqual([['steel',-1],['extra',-1],['leather',-1],[bag().items[2].id,1]])
+})
+it('按图复现登记新匠印，不能把同蓝图的旧物当成这一炉成品',async()=>{
+  enrollSmith()
+  learn('forge-03')
+  const old=await forge('forge-03')
+  stage('forge-03')
+  useItems.setState({items:[{...old,name:'前作·阿蓝'},...bag().items]})
+  const ws=createWorkshop()
+  expect(await ws.runCraftPhase()).toEqual({ok:true})
+  expect(ws.confirmCraft()).toEqual({ok:true})
+  expect(bag().items.filter(i=>i.smith).map(i=>i.name)).toEqual(['前作·阿蓝','活节带扣'])
+  expect(smithState()?.notes[0]).toContain('「活节带扣」')
+  expect(smithState()?.made['forge-03']).toBe(2)
+})
 it('未登记的既有锻造星图仍能备料，不接管旧工艺、不注入剧情、不写战斗履历',()=>{
   legacy()
   const before=structuredClone(smithRecipe('r2'))

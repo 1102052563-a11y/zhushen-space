@@ -123,9 +123,17 @@ export function settleAlchemy(session: CraftSession): AlchemyProduct | undefined
   };
 }
 
-export function registerAlchemy(product: AlchemyProduct, grade: string) {
+export function verifyAlchemyBatch(product: AlchemyProduct, grade: string) {
   const found = useItems.getState().items.filter(i => i.alchemy?.batch === product.batch);
-  if (found.length !== 1 || found[0].quantity !== 1 || found[0].gradeDesc !== grade)
+  const actual = found[0]?.alchemy;
+  if (found.length !== 1 || !actual || found[0].quantity !== 1 || found[0].gradeDesc !== grade ||
+      found[0].name !== product.id || actual.id !== product.id || actual.day !== product.day ||
+      actual.variant !== product.variant || actual.uses !== product.uses ||
+      actual.review !== product.review || actual.potency !== product.potency)
     throw Error('炼金批次未能单独入库。');
+}
+
+export function registerAlchemy(product: AlchemyProduct, grade: string) {
+  verifyAlchemyBatch(product, grade);
   recordAlchemyCraft(product, grade);
 }

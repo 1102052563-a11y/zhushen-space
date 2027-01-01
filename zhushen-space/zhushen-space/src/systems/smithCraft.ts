@@ -25,7 +25,11 @@ export function checkSmithCraft(sess:CraftSession){
   if(recipe.smithId){
     const expected=recipeParts({...recipe,craftSpec:{inputs:hit.plan.materials}})
     const actual=recipeParts(recipe)
-    if(recipe.name!==hit.plan.name||hit.name!==hit.plan.name||actual.length!==expected.length||expected.some((a,i)=>a.name!==actual[i].name||a.qty!==actual[i].qty))throw Error('图纸与定稿版本不符，请从工坊重新核对')
+    if(recipe.name!==hit.plan.name||hit.name!==hit.plan.name||actual.length!==expected.length||expected.some((a,i)=>{
+      const b=actual[i]
+      return a.name!==b.name||a.qty!==b.qty||a.category!==b.category||a.gradeDesc!==b.gradeDesc||
+        a.subType!==b.subType||a.effect!==b.effect
+    }))throw Error('图纸与定稿版本不符，请从工坊重新核对')
   }
   return hit
 }
@@ -52,8 +56,10 @@ export function settleSmithCraft(sess:CraftSession){
 }
 export function registerSmithCraft(mark:SmithMark){
   const s=smithDraft(),id=mark.blueprintId
-  const it=useItems.getState().items.find(x=>x.smith?.blueprintId===id&&x.smith.effect===mark.effect)
-  if(!it)throw Error('设备未能入库')
+  // 每炉创建独立匠印，不能把同蓝图的历史作品当成本次产物。
+  const rows=useItems.getState().items.filter(x=>x.smith===mark)
+  if(rows.length!==1||rows[0].quantity!==1)throw Error('本次锻造的设备未能正确入库')
+  const it=rows[0]
   addSmithFlag(s,'新制')
   s.made[id]=(s.made[id]||0)+1
   if(s.made[id]>=2)addSmithFlag(s,'复现')

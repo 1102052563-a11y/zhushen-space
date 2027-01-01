@@ -3,7 +3,8 @@ import { useItems } from '../store/itemStore';
 import { useCraft } from '../store/craftStore';
 import { sameProf, type Recipe } from '../store/characterStore';
 import { inspectLearnedRecipe, productOf } from '../systems/craftLearned';
-import { availableForCraft } from '../systems/craftRecipes';
+import { availableForCraft, materialLabel } from '../systems/craftRecipes';
+import { useLocks } from '../store/lockStore';
 import { draftGrowth, openGrowthPanel, trackGrowth, useGrowthTarget } from '../systems/growthLinks';
 import { RecipeSpecialty } from './RecipeSpecialty';
 import { quoteAlchemy } from '../systems/alchemyCraft';
@@ -12,6 +13,7 @@ export function RecipeActions({ profession, recipe, close, treeId, nodeId }: {
   profession: string; recipe: Recipe; close: () => void; treeId?: string; nodeId?: string;
 }) {
   const items = useItems(s => s.items);
+  useLocks(s => s.locks);
   const config = useCraft(s => s.config);
   const target = useGrowthTarget();
   const [error, setError] = useState('');
@@ -20,6 +22,7 @@ export function RecipeActions({ profession, recipe, close, treeId, nodeId }: {
   const product = productOf(recipe);
   const quote = quoteAlchemy({ profession, recipe });
   const stock = items.filter(item => item.name === product && availableForCraft(item) &&
+    (!recipe.smithId || item.smith?.blueprintId === recipe.smithId) &&
     (!quote || (item.alchemy?.id === quote.id && item.alchemy.batch))).reduce((n, item) => n + item.quantity, 0);
   const seekCommission = () => {
     const terms = !check.modeId ? '请对方说清需要解决的问题、条件和报酬。'
@@ -33,15 +36,15 @@ export function RecipeActions({ profession, recipe, close, treeId, nodeId }: {
   const seek = () => {
     close();
     draftGrowth('我准备按「' + recipe.name + '」配方制作，先打听附近哪里可以获取' +
-      missing.map(m => m.name + ' ×' + (m.qty - m.available)).join('、') + '，问清条件和价格再决定。');
+      missing.map(m => materialLabel(m) + ' ×' + (m.qty - m.available)).join('、') + '，问清条件和价格再决定。');
   };
   return <div className="path-recipe-actions">
     {check.modeId && <>
       {!!check.materials.length && <div className="path-action-row">
-        {check.materials.map(m => <button key={m.name} type="button" data-short={m.qty > m.available}
-          aria-label={'在背包查找' + m.name + '，可用 ' + m.available + '，需 ' + m.qty}
+        {check.materials.map((m, index) => <button key={index} type="button" data-short={m.qty > m.available}
+          aria-label={'在背包查找' + materialLabel(m) + '，可用 ' + m.available + '，需 ' + m.qty}
           onClick={() => { close(); openGrowthPanel('backpack', { itemName: m.name }); }}>
-          {m.name} {m.available}/{m.qty}{m.qty > m.available ? ' · 缺' + (m.qty-m.available) : ' ✓'}
+          {materialLabel(m)} {m.available}/{m.qty}{m.qty > m.available ? ' · 缺' + (m.qty-m.available) : ' ✓'}
         </button>)}
       </div>}
       <p>{check.ok ? '可做 ' + check.batches + ' 炉 · 备料不扣除材料' : check.reason}</p>

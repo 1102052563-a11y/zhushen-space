@@ -1,10 +1,12 @@
-import { useItems, type InventoryItem, type ItemCategory, ITEM_CATEGORIES, gradeToNum, scoreToGradeNum } from '../store/itemStore';
+import { useItems, type InventoryItem, type ItemCategory, ITEM_CATEGORIES, gradeToNum, scoreToGradeNum, normalizeGradeLabel, canStackItems } from '../store/itemStore';
 import { targetScoreFor } from './equipAscend';
 import { evolutionReply } from './evolutionRequest';
 import { lenientJsonParse } from './stateParser';
 import { runStateTransaction } from './stateTransaction';
 import { isLoanItem } from './mpExchangeGuard';
 import { resolveForgeApiChain } from './forgeApi';
+import { isMaterialAvailable, materialFingerprint } from './materialStock';
+export { isMaterialAvailable, materialFingerprint } from './materialStock';
 
 /** 工艺、进阶、开箱、强化和合成共用同一条接口链。 */
 export function manufacturingChain(_feature: 'craft' | 'enhance') {
@@ -30,17 +32,30 @@ export function payManufacturing(type: '乐园币' | '灵魂钱币', delta: numb
   if (useItems.getState().currency[type] !== balance) throw Error(type + '扣费未生效。');
 }
 
-export type Material = { itemId: string; name: string; gradeDesc?: string; category?: string; qty: number };
+export type Material = {
+  itemId: string; name: string; gradeDesc?: string; category?: string; qty: number;
+  subType?: string; effect?: string; itemFingerprint?: string;
+};
 export function validateMaterials(inputs: Material[], allowEquipped: boolean) {
   const inventory = useItems.getState().items;
   const materials = new Map<InventoryItem, number>();
   if (!inputs.length) throw Error('尚未选择要消耗的物品。');
+  const selected = new Set(inputs.map(i => i.itemId));
+  const stock = new Map<string, InventoryItem>();
+  for (const it of inventory) {
+    if (!selected.has(it.id)) continue;
+    if (stock.has(it.id)) throw Error('「' + it.name + '」编号重复，无法安全扣除。');
+    stock.set(it.id, it);
+  }
   for (const input of inputs) {
-    const it = inventory.find(i => i.id === input.itemId);
+    const it = stock.get(input.itemId);
     if (it && isLoanItem(it)) throw Error('「' + it.name + '」是借入物品，不能消耗。');
-    if (it && inventory.some(i => i !== it && i.id === it.id)) throw Error('「' + it.name + '」编号重复，无法安全扣除。');
     if (!it || it.name !== input.name || (it.gradeDesc || '') !== (input.gradeDesc || '') ||
-        (input.category && it.category !== input.category) || it.locked || it.archived || (!allowEquipped && it.equipped)) {
+        (input.category && it.category !== input.category) ||
+        (input.subType != null && (it.subType ?? '') !== input.subType) ||
+        (input.effect != null && (it.effect ?? '') !== input.effect) ||
+        (input.itemFingerprint != null && materialFingerprint(it) !== input.itemFingerprint) ||
+        !isMaterialAvailable(it, allowEquipped)) {
       throw Error('「' + input.name + '」已变化或不可用，请重新选择。');
     }
     const total = (materials.get(it) || 0) + input.qty;
@@ -52,7 +67,7 @@ export function validateMaterials(inputs: Material[], allowEquipped: boolean) {
   return materials;
 }
 
-// 同一堆叠的多只宝箱先汇总，再按总数扣除。奖励最后才入库，不能拿本次产物补足缺口。
+// 同组的多条用料先汇总，每个编号只扣一次。奖励最后才入库，不能拿本次产物补足缺口。
 export function consumeMaterials(inputs: Material[], allowEquipped: boolean) {
   const items = useItems.getState();
   for (const [it, qty] of validateMaterials(inputs, allowEquipped)) {
@@ -66,17 +81,28 @@ export function consumeMaterials(inputs: Material[], allowEquipped: boolean) {
 export function addProduct(item: Parameters<ReturnType<typeof useItems.getState>['addItem']>[0]) {
   if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) throw Error('「' + item.name + '」产出数量无效。');
   const before = useItems.getState().items;
+  const old = new Map(before.map(it => [it.id, it]));
+  if (old.size !== before.length) throw Error('物品编号重复，无法核对产物。');
+  const rank = item.numeric?.grade;
+  const grade = normalizeGradeLabel(item.gradeDesc, { score: item.score,
+    grade: typeof rank === 'number' || typeof rank === 'string' ? rank : undefined });
+  const expected = grade.changed ? { ...item, gradeDesc: grade.grade } : item;
   useItems.getState().addItem(item, 'production');
   const after = useItems.getState().items;
   // 同一批产物可能先补满原堆再分到新编号。按编号核对各行实增量，不只看第一行。
-  const old = new Map(before.map(it => [it.id, it]));
   let received = 0;
+  const ids = new Set<string>();
   for (const row of after) {
+    if (!row.id || ids.has(row.id)) throw Error('产物编号无效或重复。');
+    ids.add(row.id);
     const prior = old.get(row.id);
     old.delete(row.id);
     if (prior === row) continue;
     const delta = row.quantity - (prior?.quantity ?? 0);
-    if (row.name !== item.name || !Number.isSafeInteger(delta) || delta <= 0) throw Error('「' + item.name + '」入库明细有误。');
+    const compatible = prior ? canStackItems(prior, expected) && canStackItems(prior, row) :
+      row.name === expected.name && row.category === expected.category &&
+      row.gradeDesc === expected.gradeDesc && row.effect === expected.effect;
+    if (!compatible || !Number.isSafeInteger(delta) || delta <= 0) throw Error('「' + item.name + '」入库明细有误。');
     received += delta;
   }
   if (old.size || received !== item.quantity) {

@@ -1,10 +1,12 @@
+import type { Recipe } from '../store/characterStore'
+
 export type SmithSlot = '武器'|'防具'|'饰品'
 export interface SmithDraft {
   name:string
   category:SmithSlot
   effect:string
   description:string
-  materials:{name:string;qty:number}[]
+  materials:NonNullable<Recipe['craftSpec']>['inputs']
   source:'ai'|'custom'|'manual'
   intent?:string
 }

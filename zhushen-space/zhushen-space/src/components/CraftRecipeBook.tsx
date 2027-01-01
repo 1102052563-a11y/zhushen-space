@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { useCraft } from '../store/craftStore';
 import { useItems } from '../store/itemStore';
 import { CRAFT_MODES } from '../systems/craftEngine';
-import { matchCraftRecipe } from '../systems/craftRecipes';
+import { materialLabel, matchCraftRecipe } from '../systems/craftRecipes';
+import { useLocks } from '../store/lockStore';
 import { useCharacters } from '../store/characterStore';
 import { inspectLearnedRecipe, learnedMode, productOf } from '../systems/craftLearned';
 import { useSubProfTree } from '../store/subProfTreeStore';
@@ -19,12 +20,14 @@ export default function CraftRecipeBook({ onStage, onLearned }: {
     ({ tree, modeId: learnedMode(tree.profession) })).filter(row => row.modeId), [trees]);
   const replacing = useCraft(s => !!(s.session.inputs.length || s.session.tendency));
   const items = useItems(s => s.items);
+  const locks = useLocks(s => s.locks);
+  const stock = useMemo(() => ({ items, locks }), [items, locks]);
   const subs = useCharacters(s => s.characters.B1?.subProfessions);
   const learned = useMemo(() => (subs ?? []).flatMap(sp => (sp.recipes ?? []).map(recipe => {
-    const view = inspectLearnedRecipe(sp.name, recipe, items, enabledModes);
-    const parts = view.materials.map(part => part.name + ' ×' + part.qty).join('、') || recipe.materials;
+    const view = inspectLearnedRecipe(sp.name, recipe, stock.items, enabledModes);
+    const parts = view.materials.map(part => materialLabel(part) + ' ×' + part.qty).join('、') || recipe.materials;
     return { profession: sp.name, recipe, view, parts };
-  })).filter(entry => entry.view.modeId), [subs, items, enabledModes]);
+  })).filter(entry => entry.view.modeId), [subs, stock, enabledModes]);
   const [byRecipe, setByRecipe] = useState(() => !!learned.length);
   const [query, setQuery] = useState('');
   const [readyOnly, setReadyOnly] = useState(false);
@@ -32,11 +35,11 @@ export default function CraftRecipeBook({ onStage, onLearned }: {
     .map(([key, entry]) => {
       const { recipe } = entry;
       const mode = CRAFT_MODES.find(m => m.id === (recipe?.modeId ?? key.split('|')[0]));
-      const parts = recipe?.inputs.map(p => `${p.name}${p.gradeDesc ? '（' + p.gradeDesc + '）' : ''} ×${p.qty}`).join('、')
+      const parts = recipe?.inputs.map(p => materialLabel(p) + ' ×' + p.qty).join('、')
         ?? key.slice(key.indexOf('|') + 1);
-      const match = recipe && matchCraftRecipe(recipe, items, enabledModes);
+      const match = recipe && matchCraftRecipe(recipe, stock.items, enabledModes);
       return { key, entry, mode, parts, match };
-    }), [discovered, items, enabledModes]);
+    }), [discovered, stock, enabledModes]);
   const term = query.trim().toLowerCase();
   const visible = records.filter(({ entry, mode, parts, match }) => (!readyOnly || match?.ok) &&
     [entry.name, mode?.name, parts, entry.recipe?.tendency].some(text => text?.toLowerCase().includes(term)));

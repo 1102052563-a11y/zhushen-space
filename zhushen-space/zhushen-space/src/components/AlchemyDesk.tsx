@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useItems } from '../store/itemStore'
+import { useLocks } from '../store/lockStore'
 import { useCharacters, sameProf, SUBPROF_TIERS } from '../store/characterStore'
 import { RecipeGenerator } from './RecipeGenerator'
 import { useSubProfTree, subProfMastery } from '../store/subProfTreeStore'
@@ -33,6 +34,7 @@ const branches=['全部','炸弹','药剂','生物','植物','药学','已学','
 export function AlchemyDesk({back,close}:{back:()=>void;close:()=>void}){
   useSubProfTree(st=>st.progress.B1)
   useItems(st=>st.items)
+  useLocks(st=>st.locks)
   const coins=useItems(st=>st.currency.乐园币)
   const owner=useCharacters(st=>st.characters.B1)
   usePlayer(st=>st.profile)
@@ -48,13 +50,14 @@ export function AlchemyDesk({back,close}:{back:()=>void;close:()=>void}){
   const [kind,setKind]=useState('全部')
   const [filter,setFilter]=useState('')
   const [message,setMessage]=useState('')
-  const [pending,setPending]=useState<{a:StudyAction;rev:number}>()
+  const [pending,setPending]=useState<{a:StudyAction;rev:number;itemId:string}>()
   const scroller=useRef<HTMLDivElement>(null)
   const go=(next:Section)=>{setPending(undefined);setTab(next);setMessage('');if(scroller.current)scroller.current.scrollTop=0}
   const confirm=()=>{
     if(!pending)return
     try{
-      const result=commitStudy(pending.a.id,pending.rev)
+      const selected=pending.a.candidates?.find(i=>i.id===pending.itemId)
+      const result=commitStudy(pending.a.id,pending.rev,selected??null)
       if(pending.a.id==='enter'||pending.a.id==='mentor')go('课程')
       setMessage(result)
     }catch(err){setMessage(err instanceof Error?err.message:'未能完成，请核对存档')}
@@ -62,7 +65,7 @@ export function AlchemyDesk({back,close}:{back:()=>void;close:()=>void}){
   }
   function choice(a:StudyAction){
     return <button key={a.id} type="button" className="alc-choice" disabled={!!a.block||fighting} data-id={a.id}
-      onClick={()=>{setMessage('');setPending({a,rev:s.revision})}}>
+      onClick={()=>{setMessage('');setPending({a,rev:s.revision,itemId:a.candidates?.length===1?a.candidates[0].id:''})}}>
       <b>{a.title}</b><small>{a.detail}</small>{a.block&&<em>{a.block}</em>}
     </button>
   }
@@ -147,7 +150,15 @@ export function AlchemyDesk({back,close}:{back:()=>void;close:()=>void}){
         </div>
       </div>
       <footer className="alc-foot" aria-live="polite">
-        {pending?<><div><b>{pending.a.title}</b><p>{pending.a.detail}</p></div><button onClick={()=>setPending(undefined)}>取消</button><button className="alc-yes" onClick={confirm}>确认</button></>:
+        {pending?<><div><b>{pending.a.title}</b><p>{pending.a.detail}</p>
+          {pending.a.candidates&&<select aria-label="提交一份物品" value={pending.itemId} onChange={e=>setPending({...pending,itemId:e.target.value})}>
+            <option disabled value="">选择要提交的物品（消耗 1 份）</option>
+            {pending.a.candidates.map(it=><option key={it.id} value={it.id}>
+              {[it.name,it.gradeDesc||'无品级',it.alchemy?.review,it.id,'库存 '+it.quantity,it.effect].filter(Boolean).join(' · ')}
+            </option>)}
+          </select>}
+        </div><button onClick={()=>setPending(undefined)}>取消</button>
+          <button className="alc-yes" disabled={!!pending.a.candidates&&!pending.itemId} onClick={confirm}>确认</button></>:
           <span>{fighting?'战斗中只可查阅':message||'每个游戏日、世界切换或五轮正文后恢复研究时段。所有选课与交付均需确认。'}</span>}
       </footer>
     </div>

@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCraft } from '../store/craftStore';
 import { useItems, type InventoryItem } from '../store/itemStore';
 import { createWorkshop } from './craftSession';
-import { craftInputOf, availableForCraft } from './craftRecipes';
+import { craftInputOf, availableForCraft, craftMaterials } from './craftRecipes';
+import { craftMode, craftOdds } from './craftEngine';
 
 const ore: InventoryItem = {
   id: 'ore', name: '霜晶+1', category: '材料', subType: '矿石', gradeDesc: '蓝色',
@@ -118,14 +119,18 @@ describe('合成配方簿', () => {
     });
   });
 
-  it('分堆总数足够时提示整理，不暗中拆分投料改变概率', () => {
+  it('分堆总数足够时沿用一格投料，按实际编号跨组扣除，品质概率不变', () => {
     craft().addInput(craftInputOf(ore, 3));
+    const odds = craftOdds(craft().session.inputs, craftMode('forge'));
     craft().recordDiscovered(['霜刃']);
     const [key] = Object.keys(craft().discovered);
     craft().clearInputs();
     useItems.setState({ items: [{ ...ore, quantity: 2 }, { ...ore, id: 'other', quantity: 2 }] });
-    expect(craft().stageRecipe(key)).toContain('需单堆 3 件');
-    expect(craft().session.inputs).toEqual([]);
+    expect(craft().stageRecipe(key)).toBeUndefined();
+    const { inputs } = craft().session;
+    expect(inputs).toHaveLength(1);
+    expect(craftMaterials(inputs).map(it => [it.itemId, it.qty])).toEqual([['ore', 2], ['other', 1]]);
+    expect(craftOdds(inputs, craftMode('forge'))).toEqual(odds);
   });
 
   it.each([

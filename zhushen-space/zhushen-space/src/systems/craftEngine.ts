@@ -18,6 +18,7 @@ export interface CraftInput {
   gradeDesc?: string;
   category?: string;
   subType?: string;
+  effect?: string;
 }
 
 /** 一个合成门类的静态定义（10 个门类＝一张数据表，通用管线按此驱动）*/

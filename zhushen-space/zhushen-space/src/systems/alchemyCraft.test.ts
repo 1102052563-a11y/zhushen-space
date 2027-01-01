@@ -9,7 +9,7 @@ import { alchemyState, alchemyDraft, saveAlchemy, BASE, PHARM } from './alchemy'
 import { ALCHEMY_FORMULAS, alchemyFormula } from './alchemyCatalog';
 import { alchemyEnergy, quoteAlchemy } from './alchemyCraft';
 import { createWorkshop } from './craftSession';
-import { ownedRecipe, recipeParts } from './craftLearned';
+import { inspectLearnedRecipe, ownedRecipe, recipeParts } from './craftLearned';
 import { chooseSpecialty } from './recipeSpecialty';
 import { playerMaxEp } from './playerVitals';
 import * as api from './apiChat';
@@ -58,6 +58,60 @@ beforeEach(() => {
   vi.spyOn(api, 'apiChatFallback').mockRejectedValue(Error('不应调用外部接口'));
 });
 afterEach(() => { vi.restoreAllMocks(); reset.forEach(f => f()); });
+
+it.each([{gradeDesc:'蓝色'}, {effect:'试制'}])('原典图纸未选品级时不能自动拿唯一够数的异品组开炉 %j', async patch => {
+  const r = prepare(bomb);
+  const source = bag().items.find(i => i.name === '念辉')!;
+  useItems.setState({ items: [...bag().items, { ...source, id: 'other', quantity: 1, ...patch }] });
+  expect(inspectLearnedRecipe(BASE,r,bag().items).ok).toBe(false);
+  craft().prepareLearned(BASE,r.id);
+  expect((await createWorkshop().runCraftPhase()).ok).toBe(false);
+  expect(bag().currency.乐园币).toBe(10_000);
+  expect(bag().items.map(i => i.quantity)).toEqual([9,9,1]);
+});
+
+function splitBatch() {
+  const r = prepare(bomb);
+  const shell = bag().items.find(i => i.name === '灵印壳')!;
+  const powder = bag().items.find(i => i.name === '念辉')!;
+  const split = (id:string) => ({ ...powder, id, quantity:1 });
+  useItems.setState({ items:[shell, { ...powder, locked:true }, split('a'), split('b')] });
+  expect(craft().prepareLearned(BASE,r.id)).toBeUndefined();
+  expect(craft().session.inputs.map(i=>[i.name,i.qty])).toEqual([['灵印壳',1],['念辉',2]]);
+  return createWorkshop();
+}
+
+it('原典配方两组凑足一炉只算一种材料，绕过锁定组并独立登记批次', async () => {
+  const ws = splitBatch();
+  expect(await ws.runCraftPhase()).toEqual({ok:true});
+  expect(ws.confirmCraft()).toEqual({ok:true});
+  expect(bag().items.map(i=>[i.name,i.quantity])).toEqual([['灵印壳',8],['念辉',9],[bomb,1]]);
+  const product = bag().items.at(-1)!.alchemy!;
+  expect(alchemyState()?.batches[product.batch]).toBe(bomb);
+});
+
+it('原典预览后第二组效果改变，即使新增同品库存也不换扣或消耗法力', async () => {
+  const ws = splitBatch();
+  expect(await ws.runCraftPhase()).toEqual({ok:true});
+  bag().updateItem('b',{effect:'质变'});
+  useItems.setState(s=>({items:[...s.items,{...s.items[2],id:'fresh'}]}));
+  const current = bag().items, mp = player().mp;
+  expect(ws.confirmCraft().ok).toBe(false);
+  expect(bag().items).toEqual(current);
+  expect(player().mp).toBe(mp);
+  expect(alchemyState()?.made[bomb]).toBeUndefined();
+});
+
+it('成品同名同品级但批次用途被改写，原料、法力和实作记录一起撤销', async () => {
+  const ws = splitBatch();
+  expect(await ws.runCraftPhase()).toEqual({ok:true});
+  const current = bag().items, mp = player().mp, add = bag().addItem;
+  useItems.setState({addItem:(it,...args)=>add({...it,alchemy:it.alchemy&&{...it.alchemy,uses:42}},...args)});
+  expect(ws.confirmCraft().ok).toBe(false);
+  expect(bag().items).toEqual(current);
+  expect(player().mp).toBe(mp);
+  expect(alchemyState()?.made[bomb]).toBeUndefined();
+});
 
 it('所有图纸都有明确投料。关闭原典、改材料、未实学和战斗内开炉不扣费', async () => {
   for (const f of ALCHEMY_FORMULAS) expect(recipeParts({ id: f.id, name: f.name, materials: f.materials, addedAt: 1 }).length, f.id).toBeGreaterThan(0);

@@ -41,7 +41,8 @@
 .alc-desk li {border-bottom:1px solid var(--edge);padding:10px 0;justify-content:space-between}
 .alc-desk li button,.alc-foot button {flex:none}
 .alc-foot {border-top:1px solid var(--edge);border-bottom:0;justify-content:flex-end;background:rgb(var(--c-panel));font-size:13px;line-height:1.6;max-height:28dvh;overflow:auto}
-.alc-foot>div,.alc-foot>span {margin-right:auto}
+.alc-foot>div,.alc-foot>span {margin-right:auto;min-width:0}
+.alc-foot select {width:100%;max-width:100%;padding:6px;margin-top:4px;color:inherit;background:rgb(var(--c-panel));border:1px solid var(--herb);border-radius:7px}
 @media(max-width:760px){
   .path-tools .path-options{flex-wrap:wrap;justify-content:flex-end}
   .path-desk .path-tools .path-options button{padding-inline:7px;gap:3px}
