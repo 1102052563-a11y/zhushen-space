@@ -1,4 +1,4 @@
-import { useItems, generateId, ITEM_CATEGORIES, type ItemCategory, type InventoryItem, type ShopBuyback } from '../store/itemStore';
+import { useItems, generateId, ITEM_CATEGORIES, stackItemGain, type ItemCategory, type InventoryItem, type ShopBuyback } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { exchangeReturn } from './worldExchangeData';
@@ -135,9 +135,10 @@ export function redeemShopItem(entry: ShopBuyback) {
       const inVault = s.personalVault.some(x => x.id === item.id);
       const merge = held && !inVault && !item.settlementChestId && !item.exchangeCost &&
         canSellItem(held) && signature(held) === signature(item);
-      const items = merge
-        ? s.items.map(x => x === held ? { ...x, quantity: x.quantity + item.quantity } : x)
-        : [...s.items, { ...item, id: held || inVault ? generateId([...s.items, ...s.personalVault]) : item.id }];
+      // 售出后的原堆可能又补满。仅回补原编号，溢出单独编号，绝不覆盖其他同名组。
+      const reserved = [...s.personalVault, ...s.recentlyDeleted];
+      const items = stackItemGain(s.items, inVault ? { ...item, id: undefined } : item,
+        rows => generateId([...rows, ...reserved]), row => !!merge && row === held);
       return { items, shopBuybacks: s.shopBuybacks.filter(x => x.id !== entry.id) };
     });
     ensureCount(before + item.quantity);

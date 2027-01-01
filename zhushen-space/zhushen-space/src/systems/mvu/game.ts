@@ -174,7 +174,8 @@ export function repairMvuClocks(before: Data, after: Data, entering: boolean, re
   misc.轮回历 = next.paradiseTime;
 }
 
-export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string, repairs?: string[]) {
+export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>,
+  entryWorld?: string, repairs?: string[], purchases?: ReadonlySet<object>) {
   const entering = !!entryWorld;
   const { data, defs, inventory } = gameView(input);
   same(data, before, '游戏进度');
@@ -281,7 +282,7 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
       delete vitals[dose.key];
     }
     doses.push(dose);
-  });
+  }, purchases);
   if (repairs && !entering) for (const key of ['hp', 'mp'] as const) {
     const value = vitals[key];
     if (value === undefined || value <= (key === 'hp' ? hero.生命值 : hero.法力值)) continue;

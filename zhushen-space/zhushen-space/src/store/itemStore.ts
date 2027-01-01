@@ -10,7 +10,8 @@ import { debouncedStorage } from '../systems/compressedStorage';   // 合并写�
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import { normalizeEquipSlot, releaseRetiredSlots } from '../systems/equipSlots';
-import { isLockedKey, lkItemField } from './lockStore';
+import { isLockedKey, lkItemField, useLocks } from './lockStore';
+import { isChest } from '../systems/chestEngine';
 import { walletAdjust, walletSet } from '../systems/ledger/walletCore';   // Step 10 事件核心·货币影子记账
 import { noteCurrencyChange } from '../systems/allocNotice';   // 场外货币变动 → 正文一次性通报（防"花到5000正文却记10000"OOC）
 import { itemCreate, itemConsume, commitItems } from '../systems/ledger/itemCore';   // Step 10 事件核心·物品影子记账 + facade 规范化闸门
@@ -437,7 +438,7 @@ interface ItemState {
   itemModelsLoading: boolean;
   itemModelsError: string;
 
-  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'production' | 'shop' | 'territory' | 'exchange', eventId?: string) => void;
+  addItem: (item: ItemGain, source?: 'production' | 'shop' | 'territory' | 'exchange' | 'mvu', eventId?: string) => void;
   normalizeGrades: () => number;   // 一次性迁移：把已存背包物品的复合品级收敛为单一档，返回收敛件数
   updateItem: (id: string, patch: Partial<InventoryItem>) => void;
   removeItem: (id: string) => void;
@@ -476,8 +477,9 @@ export function generateId(items: InventoryItem[]): string {
     return Number.isSafeInteger(n) ? Math.max(m, n) : m;
   }, 0);
   let n = max + 1;
+  if (!Number.isSafeInteger(n)) throw Error('无法为入库物品分配新编号。');
   let id = 'I_B1_' + String(n).padStart(2, '0');
-  while (panelItemReserved(id)) {
+  while (panelItemReserved(id) || useLocks.getState().locksWithPrefix(lkItemField(id, '')).length) {
     if (!Number.isSafeInteger(++n)) throw Error('无法为入库物品分配新编号。');
     id = 'I_B1_' + String(n).padStart(2, '0');
   }
@@ -534,17 +536,62 @@ export function formatItemLine(it: any): string {
   if (it.effect) d.push(`效果:${asText(it.effect)}`);
   return head + (d.length ? '  ' + d.join(' | ') : '');
 }
-// 归一化：去标点/空格，并去掉「的/之」等填充虚词——让"劣质餐刀"与"劣质的餐刀"视为同名
-const stackNorm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').toLowerCase();
-// 专精或改良前后可能出现同名同品级、实际效果不同的消耗品。入库和整理背包遵守同一规则。
-const recipeStack = (it: Pick<Partial<InventoryItem>, 'id'|'tags'|'effect'|'category'|'alchemy'|'smith'>) =>
-  it.alchemy?.batch ? '炼金批次:' + it.alchemy.batch :
-  it.smith ? '匠印:' + it.id :
-  Array.isArray(it.tags) && it.tags.includes('按图制作') ? JSON.stringify([it.category, it.effect || '']) : '';
+type ItemGain = Omit<InventoryItem, 'id' | 'addedAt'> & Partial<Pick<InventoryItem, 'id' | 'addedAt'>>;
+export const ITEM_STACK_LIMIT = 9999;
+// 正文、商店和导入共用入口。不能用一个任意大的数量让客户端无界地创建新行。
+export const MAX_ITEM_GAIN = ITEM_STACK_LIMIT * 1000;
 
-// 不让后续普通掉落、自动整理或商店货品吞掉不同入场的来源、效果与付款凭据。
-const separateExchange = (it: Pick<InventoryItem, 'exchangeCost' | 'acquisition'>) =>
-  it.exchangeCost !== undefined || it.acquisition === '世界专属兑换';
+function stackKey(it: ItemGain): string | undefined {
+  if (!it.name?.trim() || !isStackableCat(it.category) || it.category === '载具' || it.equipped ||
+      it.locked || it.archived || it.exchangeCost || it.acquisition === '世界专属兑换' ||
+      it.settlementChestId || it.molianBinding || it.smith ||
+      (it.id && (isLoanItem({ id: it.id }) || useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length))) return;
+  // 品级与效果原文参与比较。不能删去负号、小数点或名称内的字再匹配。
+  return JSON.stringify([
+    it.name.trim(), it.category, it.gradeDesc?.trim() ?? '', it.subType || '', it.effect?.trim() ?? '',
+    it.effectDetail || '', it.activeEffect || '', it.activeDuration || '', !!it.condBonus,
+    it.combatStat || '', it.durability || '', it.requirement || '', it.affix || '', it.score || '',
+    it.numeric, it.alchemy, it.gemAttr, it.gemSet, it.gemSlot, it.gems, it.sockets, it.craft, it.forgeName,
+    it.enhanceLevel, it.awakenLv, it.ascendLv, it.equipSet, it.killCount,
+    [...(it.tags ?? [])].sort(), it.notes || '', it.origin === '系统商店' ? '' : it.origin || '',
+    isChest(it) ? it.acquisition ?? '' : '',
+  ]);
+}
+
+export function canStackItems(a: ItemGain, b: ItemGain): boolean {
+  const key = stackKey(a);
+  return key !== undefined && key === stackKey(b);
+}
+
+/** 先补允许的旧组，再按入库总量拆新编号。既有超量旧档不在入库时重排。 */
+export function stackItemGain(items: InventoryItem[], item: ItemGain, nextId: (rows: InventoryItem[]) => string,
+  canFill: (existing: InventoryItem) => boolean = () => true): InventoryItem[] {
+  let remaining = item.quantity ?? 1;
+  const stackable = isStackableCat(item.category) && item.category !== '载具';
+  if (!Number.isSafeInteger(remaining) || remaining <= 0 || (stackable && remaining > MAX_ITEM_GAIN))
+    throw Error('入库数量不是正整数或超过单次分组上限');
+  const out = [...items];
+  const key = stackKey(item);
+  if (key) for (let i = 0; i < items.length && remaining; i++) {
+    const old = items[i];
+    if (!Number.isSafeInteger(old.quantity) || old.quantity <= 0 || old.quantity >= ITEM_STACK_LIMIT ||
+        !canFill(old) || old.name?.trim() !== item.name.trim() || stackKey(old) !== key) continue;
+    const extra = Math.min(remaining, ITEM_STACK_LIMIT - old.quantity);
+    out[i] = { ...old, quantity: old.quantity + extra };
+    remaining -= extra;
+  }
+  const taken = new Set(items.map(it => it.id));
+  const addedAt = item.addedAt ?? Date.now();
+  while (remaining) {
+    const id = item.id && !taken.has(item.id) ? item.id : nextId(out);
+    if (!id || taken.has(id)) throw Error('物品分组编号重复或无效');
+    taken.add(id);
+    const quantity = stackable ? Math.min(remaining, ITEM_STACK_LIMIT) : remaining;
+    out.push({ ...item, id, quantity, addedAt });
+    remaining -= quantity;
+  }
+  return out;
+}
 
 export const useItems = create<ItemState>()(
   persist(
@@ -588,42 +635,37 @@ export const useItems = create<ItemState>()(
             const ng = normalizeGradeLabel(item.gradeDesc, { score: (item as any).score, grade: (item as any).numeric?.grade });
             if (ng.changed) item = { ...item, gradeDesc: ng.grade };
           }
+          // 旧装备重生成按原编号更新。普通入库即使误带已占用编号也不能覆盖旧组。
+          const prior = item.id && s.items.find(it => it.id === item.id);
+          if (!source && !eventId && prior && prior.name === item.name && !isStackableCat(prior.category) &&
+              !isStackableCat(item.category) && !isChest(prior) && !isChest(item) &&
+              !prior.settlementChestId && !prior.exchangeCost) {
+            return { items: s.items.map(it => it === prior ? {
+              ...it, ...item, id: it.id, addedAt: it.addedAt,
+              equipped: isBrokenDurability(item.durability) ? false : it.equipped,
+              equipSlot: isBrokenDurability(item.durability) ? undefined : it.equipSlot,
+              locked: it.locked, category: it.category || item.category, gradeDesc: it.gradeDesc || item.gradeDesc,
+              score: it.score ?? item.score,
+            } : it) };
+          }
+          // 商店、拾取等按实际属性堆叠。领地取回、兑换和已规划编号的结算必须独立保留。
+          const reserved = [...s.personalVault, ...s.recentlyDeleted];
+          const id = item.id && !panelItemReserved(item.id) && !reserved.some(it => it.id === item.id) &&
+            !useLocks.getState().locksWithPrefix(lkItemField(item.id, '')).length
+            ? item.id : undefined;
+          // 只有被锁数量的同属性目标时，保留商店原有的整单撤回语义。不同药效或品级不是该笔补货的目标。
+          if (source === 'shop' && s.items.some(old => old.quantity < ITEM_STACK_LIMIT &&
+              isLockedKey(lkItemField(old.id, 'quantity')) && canStackItems({ ...old, id: undefined }, item)) &&
+              !s.items.some(old => old.quantity < ITEM_STACK_LIMIT && canStackItems(old, item)))
+            throw Error('已有物品的数量已锁定，无法补货');
+          const items = stackItemGain(s.items, { ...item, id }, rows => generateId([...rows, ...reserved]),
+            () => source !== 'territory' && source !== 'exchange' && source !== 'mvu');
+          // 只有完整计划通过后才按入库总量记一笔，同一批拆出的组不能重复消费幂等键。
           if (eventId) {
-            const posted = itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1), { id: eventId, source });
+            const posted = itemCreate(item.name, item.gradeDesc, item.quantity ?? 1, { id: eventId, source });
             if (posted.applied !== 1) throw Error('入库流水重复或未通过核对');
-          } else try { itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1) || 1); } catch { /* 物品影子记账失败绝不阻断主流程 */ }
-          const wantId = (item as { id?: string }).id;
-          const wantEquipped = !!(item as { equipped?: boolean }).equipped;
-          // ① 指定 id 且该 id 已存在：同名→原地更新（防重复生成、保留装备/锁定）；异名→落到堆叠/新增
-          if (wantId) {
-            const existing = s.items.find((it) => it.id === wantId);
-            if (existing && (existing.name ?? '') === (item.name ?? '')) {
-              // 原地更新保留用户/固有状态：装备槽、锁定，**及品级/评分/类别**——AI 重生成同一件绝不改稀有度、
-              //   **也不改类别**（治用户报"演化把饰品莫名改成武器/特殊物品、还卡在武器槽"；类别决定装备槽，一乱改就槽位错乱）。
-              //   前端强化/觉醒/宝石、以及玩家在物品编辑里手动改类别走 store.updateItem 不经此路，不受影响。仅原本缺的才采用新值。
-              return { items: s.items.map((it) => it.id === wantId ? { ...it, ...item, id: wantId, equipped: isBrokenDurability(item.durability) ? false : it.equipped, equipSlot: isBrokenDurability(item.durability) ? undefined : it.equipSlot, locked: it.locked, category: it.category || item.category, gradeDesc: it.gradeDesc || item.gradeDesc, score: (it as any).score ?? (item as any).score } as InventoryItem : it) };
-            }
-            if (existing) console.warn(`[Item] id ${wantId} 已被「${existing.name}」占用，新物品「${item.name}」改用新 id 防覆盖`);
-          }
-          // ② 同名堆叠：可堆叠类（消耗品/材料…）、未装备 → 累加数量到已有同名同品质条目，不再新建行
-          // 领地取回的快照必须独立还原，不能被同名材料吞掉锁定状态、词缀或其他字段。
-          if (source !== 'territory' && source !== 'exchange' && !item.settlementChestId && !separateExchange(item) && !wantEquipped && isStackableCat(item.category)) {
-            const stack = s.items.find((it) =>
-              !it.equipped && !it.settlementChestId && !separateExchange(it) && isStackableCat(it.category) &&
-              // 产物不能被同名异类、锁定或隐藏的旧堆吸收，否则新拿到的物品会变类或无法使用。
-              (source !== 'production' || (it.category === item.category && !it.locked && !it.archived && !isLoanItem(it))) &&
-              recipeStack(it) === recipeStack(item) &&
-              stackNorm(it.name) === stackNorm(item.name) && stackNorm(it.gradeDesc) === stackNorm(item.gradeDesc));
-            if (stack) {
-              if (source === 'shop' && (stack.locked || stack.archived || stack.category !== item.category ||
-                  isLoanItem(stack) || isLockedKey(lkItemField(stack.id, 'quantity')) ||
-                  !Number.isSafeInteger(stack.quantity + item.quantity))) throw Error('已有物品被锁定、不可合并或数量越界');
-              return { items: s.items.map((it) => it.id === stack.id ? { ...it, quantity: (it.quantity || 1) + (item.quantity || 1) } : it) };
-            }
-          }
-          // ③ 新增（id 未占用则沿用，否则生成）
-          const id = wantId && !panelItemReserved(wantId) && !s.personalVault.some(it => it.id === wantId) && !s.items.some((it) => it.id === wantId) ? wantId : generateId([...s.items,...s.personalVault]);
-          return { items: [...s.items, { ...item, id, addedAt: Date.now() } as InventoryItem] };
+          } else try { itemCreate(item.name, item.gradeDesc, item.quantity ?? 1); } catch { /* 兼容未播种的旧影子账本 */ }
+          return { items };
         }),
 
       normalizeGrades: () => {
@@ -772,29 +814,33 @@ export const useItems = create<ItemState>()(
 
       dedupeByName: () => {
         let removed = 0;
-        set((s) => {
-          const norm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').trim().toLowerCase();
-          const idxByKey = new Map<string, number>();
+        set(s => {
+          const available = new Map<string, number>();
           const out: InventoryItem[] = [];
+          let changed = false;
           for (const it of s.items) {
-            // 【只合并真·重复的可堆叠物】：装备/法宝/唯一物是**独立实例**——同名也可能是两件不同的东西
-            //  （一件穿着+一件备用、两次掉落、强化过的+没强化的），按名合并会**悄悄吞掉一件装备、且不进「最近删除」**
-            //  （用户报「经常丢装备、就是消失、最近删除不显示」的根因）。故装备/已装备/已锁定一律不参与合并、原样保留；
-            //  只有「可堆叠类(消耗品/材料…) + 未装备 + 未锁定」且**同名同品质**的才视为同一种、累加数量。
-            const mergeable = !it.equipped && !it.locked && !it.settlementChestId && !separateExchange(it) && isStackableCat(it.category);
-            const key = mergeable ? JSON.stringify([norm(it.name), norm(it.gradeDesc), recipeStack(it)]) : '';
-            const at = key ? idxByKey.get(key) : undefined;
+            const key = Number.isSafeInteger(it.quantity) && it.quantity > 0 && it.quantity < ITEM_STACK_LIMIT &&
+              !panelItemReserved(it.id) && !it.tactical ? stackKey(it) : undefined;
+            const at = key ? available.get(key) : undefined;
             if (!key || at === undefined) {
-              if (key) idxByKey.set(key, out.length);
+              if (key) available.set(key, out.length);
               out.push(it);
               continue;
             }
-            const a = out[at];
-            out[at] = { ...a, quantity: (a.quantity || 1) + (it.quantity || 1) };   // 同一种可堆叠物 → 累加（与 addItem 堆叠口径一致）
-            logItemEvent(s.itemTurn, '同名合并', it.name, `并入同名同品质条目（数量累加，未丢失）`);
-            removed++;
+            const old = out[at];
+            const extra = Math.min(it.quantity, ITEM_STACK_LIMIT - old.quantity);
+            out[at] = { ...old, quantity: old.quantity + extra };
+            changed = true;
+            if (out[at].quantity === ITEM_STACK_LIMIT) available.delete(key);
+            if (extra < it.quantity) {
+              available.set(key, out.length);
+              out.push({ ...it, quantity: it.quantity - extra });
+            } else {
+              logItemEvent(s.itemTurn, '同名合并', it.name, '同属性堆叠，保留完整数量');
+              removed++;
+            }
           }
-          return removed ? { items: out } : s;
+          return changed ? { items: out } : s;
         });
         return removed;
       },

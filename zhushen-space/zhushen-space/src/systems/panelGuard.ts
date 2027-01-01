@@ -1,4 +1,4 @@
-import { isStackableCat, useItems } from '../store/itemStore';
+import { canStackItems, isStackableCat, useItems } from '../store/itemStore';
 import { pickTargetItem } from './stateParser';
 import type { CharCommand, ItemCommand, StateUpdate } from './stateParser';
 import { replayedAllocation, type PanelEntry, type PanelTarget } from './panelHistory';
@@ -16,6 +16,17 @@ const spending = /交易|喝下|服下|服用|吞下|使用|用掉|消耗|丢弃
 const assetIds = (s: string): string[] => s.match(/(?<![\w-])I_B1_\d+(?![\w-])/g) ?? [];
 const deniedItem = /不再|并未|尚未|没有|未能|取消|拒绝|打算|准备|计划|询问|能否|是否|(?:未|没|别|不)(?:要|会|能|再|再次|继续){0,3}(?:喝|吃|用|服|使|消耗|卖|出售|转移|交给|转交|赠|送)/;
 const receiving = /买下|购买|再买|购得|捡到|拾取|获得|掉落|领取|交给你|送给你|奖励/;
+// 收据只存原编号。回放时对照原组的实际属性，不把同名异品级或异效果的新获物当作回执。
+function matchesGain(id: string, row: Row, before?: Row) {
+  const held = useItems.getState().items.find(it => it.id === id);
+  const old = object(before?.背包) && before.背包[id] || object(before?.装备) && before.装备[id];
+  const prior = object(old) ? old : {};
+  const fits = (a: unknown, b: unknown) => !a || !b || String(a).trim() === String(b).trim();
+  return fits(row.品级 ?? row['3'] ?? row.gradeDesc ?? row.grade ?? row.quality, prior.品级 ?? held?.gradeDesc)
+    && fits(row.效果 ?? row['4'] ?? row.effect, prior.效果 ?? held?.effect)
+    && fits(row.类型 ?? row['2'] ?? row.category, prior.类型 ?? held?.category)
+    && fits(row.细分类型 ?? row.subType, prior.细分类型 ?? held?.subType);
+}
 const cleanStory = (s: string) => s.replace(/<(?:state|edit|upstore|think|UpdateVariable)\b[^>]*>[\s\S]*?<\/(?:state|edit|upstore|think|UpdateVariable)>/gi, '');
 const past = /回顾|回忆|回想|复述|此前|之前|先前|上次|上回|方才|刚才|刚刚|已结算/;
 const again = /又|另|再|新一|本次|本轮|重新|继续/;
@@ -204,7 +215,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         !useItems.getState().items.some(i => i.id === id)) return true;
     const target = !create && pickTargetItem(useItems.getState().items, id, rawName);
     const name = key(rawName ?? id);
-    const matches = items.filter(t => target ? t.id === target.id : t.id === id || (name && key(t.name) === name));
+    const matches = items.filter(t => create ? (name ? key(t.name) === name : t.id === id) && matchesGain(t.id, it)
+      : target ? t.id === target.id : t.id === id || (name && key(t.name) === name));
     if (!matches.length) return false;
     const last = matches.at(-1)!;
     if (create && action(last.name, true)) return false;
@@ -284,7 +296,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     const localTrade = typeof local === 'string' && !!local && (money === local || money === '当地货币' || money === '本地货币');
     const lines = [...give.map(g => [g, -1] as const), ...get.map(g => [g, 1] as const)];
     return events.find(e => {
-      if (!/^(?:频道|系统商店|私信|产业购买)/.test(e.source) || e.items.length !== lines.length) return false;
+      if (!/^(?:频道|系统商店|私信|产业购买)/.test(e.source) || !e.items.length) return false;
       if (e.dmPartner) {
         const actor = object(before.在场NPC) ? before.在场NPC : {};
         const owners = Object.keys(actor).filter(k => object(actor[k]) && actor[k].姓名 === event.对方);
@@ -295,6 +307,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         if (!localTrade || e.source !== '系统商店' + type || !e.facts?.some(f =>
           f.text === local + (type === '出售' ? ' +' : ' -') + price)) return false;
       }
+      // 一笔购买补满一组后溢出到新编号，收据会有多行。每行实增量最多核销一次。
+      const left = e.items.map(i => i.delta);
       const used = new Set<string>();
       return lines.every(([row, sign]) => {
         if (!object(row) || typeof row.编号 !== 'string' || typeof row.数量 !== 'number' ||
@@ -302,12 +316,25 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         const ref = /^\/(新增物品|新增装备)\/(\d+)$/.exec(row.编号);
         const list = ref && next[ref[1]];
         const added = ref && Array.isArray(list) && list[Number(ref[2])];
-        const match = e.items.find(i => (ref ? object(added) && key(i.name) === key(added.名称) : i.id === row.编号) &&
-          i.delta === sign * Number(row.数量) && !used.has(i.id));
-        if (!match || action(match.name, sign > 0, match.id, gift ? '交付' : type === '出售' ? '出售' : undefined)) return false;
-        used.add(match.id);
-        return true;
-      });
+        if (used.has(row.编号)) return false;
+        used.add(row.编号);
+        // 单行回写原编号时，只有本单实际补进该组，其他实增组又与它完全兼容，才可合计。
+        const anchor = !ref && type === '购买' && lines.length === 1 &&
+          e.items.some(it => it.id === row.编号 && it.delta > 0) && useItems.getState().items.find(it => it.id === row.编号);
+        let needed = row.数量;
+        for (const [index, item] of e.items.entries()) {
+          if (left[index] * sign <= 0) continue;
+          const other = anchor && useItems.getState().items.find(it => it.id === item.id);
+          if (ref ? !object(added) || key(item.name) !== key(added.名称) || !matchesGain(item.id, added, before) :
+            item.id !== row.编号 && (!anchor || !other || !canStackItems(anchor, other))) continue;
+          if (action(item.name, sign > 0, item.id, gift ? '交付' : type === '出售' ? '出售' : undefined)) return false;
+          const count = Math.min(needed, Math.abs(left[index]));
+          left[index] -= sign * count;
+          needed -= count;
+          if (!needed) break;
+        }
+        return needed === 0;
+      }) && left.every(n => n === 0);
     });
   }
 
@@ -333,11 +360,13 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     const unit = (sale: Row) => sale.货币 === '魂币' ? '灵魂钱币' :
       (local && sale.货币 === local || sale.货币 === '本地货币') ? '当地货币' : String(sale.货币);
     const echoes = new Map<string, number>();
+    const settled = new Set<string>();
     if (Array.isArray(next.交易事件) && events.length) {
       next.交易事件 = next.交易事件.filter(sale => {
         if (!object(sale)) return true;
         const prior = priorTrade(sale, before, next);
         if (!prior) return true;
+        if (Array.isArray(sale.收到)) for (const line of sale.收到) if (object(line)) settled.add(String(line.编号));
         if (sale.金额) {
           const coin = unit(sale);
           echoes.set(coin, (echoes.get(coin) ?? 0) + Number(sale.金额) * (sale.类型 === '出售' ? 1 : -1));
@@ -381,7 +410,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
           skipped.add(last.name + '数量');
         }
         if (old.数量 === last.left && qty !== undefined &&
-            (!native || partial && qty < last.left || same(amounts, qty - last.left)) &&
+            (!native || partial && qty < last.left || same(amounts, qty - last.left) || settled.has(id) && qty > last.left) &&
             matches.some(i => i.delta * (qty - last.left) > 0) && !action(last.name, qty > last.left, id)) {
           row.数量 = old.数量;
           skipped.add(last.name + '数量');
@@ -398,7 +427,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
       }
     }
     {
-      // 同名 A 的旧售款和 B 的新售款可能合写一次。只认同方向交易的精确合计，不猜净额。
+      // 同名 A 的旧交易和 B 的新交易可能合写一次。只认同方向交易的精确合计，不猜净额。
       for (const [coin, echo] of echoes) {
         if (!['乐园币', '灵魂钱币', '当地货币'].includes(coin)) continue;
         const table = coin === '当地货币' ? '世界' : '主角';
@@ -407,9 +436,9 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         const current = Number(old[coin]), amount = Number(row[coin]) - current;
         const sales = pending.filter(s => object(s) && unit(s) === coin);
         if (!sales.length && coin !== '当地货币') continue;
-        if (sales.length && (echo <= 0 || !sales.every(s => s.类型 === '出售' &&
+        if (sales.length && (!echo || !sales.every(s => s.类型 === (echo > 0 ? '出售' : '购买') &&
             Number.isSafeInteger(s.金额) && s.金额 > 0))) continue;
-        const freshAmount = sales.reduce((n, s) => n + s.金额, 0);
+        const freshAmount = Math.sign(echo) * sales.reduce((n, s) => n + s.金额, 0);
         if (Number.isSafeInteger(amount) && amount === echo + freshAmount) {
           row[coin] = current + freshAmount;
           skipped.add(coin);
@@ -422,19 +451,36 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
           skipped.add(k);
         }
       }
+      const moved = new Map<string, string>();
       for (const k of ['新增物品', '新增装备']) {
         const list = next[k];
         if (!Array.isArray(list)) continue;
-        const indexed = [...traded].some(id => id.startsWith('/' + k + '/'));
+        let keep = 0;
         next[k] = list.filter((row, i) => {
-          if (traded.has('/' + k + '/' + i)) return true;
-          if (!object(row) || !blocked({ type: 'createItem', data: { name: row.名称 }, raw: '' })) return true;
-          if (native && (indexed || !same(items.filter(t => key(t.name) === key(row.名称)).map(t => t.delta), Number(row.数量 ?? 1)))) return true;
-          if (indexed) throw Error('交易引用与面板重复入库冲突，请核对新增行编号');
-          skipped.add(String(row.名称));
-          return false;
+          const path = '/' + k + '/' + i;
+          if (traded.has(path) && settled.has(path)) throw Error('交易引用与面板重复入库冲突，请核对新增行编号');
+          const matching = object(row) && items.filter(t => t.delta > 0 && key(t.name) === key(row.名称) && matchesGain(t.id, row, before));
+          if (!traded.has(path) && object(row) && (settled.has(path) || matching && matching.length &&
+              !action(String(row.名称), true) && (!native || same(matching.map(t => t.delta), Number(row.数量 ?? 1))))) {
+            skipped.add(String(row.名称));
+            return false;
+          }
+          if (keep !== i) moved.set(path, '/' + k + '/' + keep);
+          keep++;
+          return true;
         });
       }
+      // 去掉旧回执对应的插入行后，同步重排仍待处理的交易索引，不改原 JSONPatch。
+      if (moved.size && pending.length) next.交易事件 = pending.map(event => {
+        if (!object(event)) return event;
+        const copy = { ...event };
+        for (const side of ['收到', '交出']) {
+          const lines = event[side];
+          if (Array.isArray(lines)) copy[side] = lines.map(line => object(line) && typeof line.编号 === 'string' && moved.has(line.编号)
+            ? { ...line, 编号: moved.get(line.编号) } : line);
+        }
+        return copy;
+      });
     }
     return [...skipped].map(s => '面板已结算，跳过重复更新 · ' + s);
   }

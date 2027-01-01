@@ -74,24 +74,30 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
       }
       const rows = row(obj[table]);
       const label = name === 'NPC' || name === '宠物' ? '姓名' : '名称';
-      const assetId = (table === '装备' || table === '背包') && /^I_(?:B1|[CG]\d+)_\d+$/.test(next);
-      if (!assetId && (table === '背包' || table === '装备') && next && next !== '-' &&
-          (!append || i + 2 < parts.length) && !Object.hasOwn(rows, next) &&
-          Object.values(rows).filter(value => row(value).名称 === next).length > 1)
-        throw new AmbiguousStock('同名物品有多组，请按原编号修改库存');
-      if (i === 0 && assetId && append && parts.length === 2 &&
-          Object.hasOwn(row(obj[table === '装备' ? '背包' : '装备']), next))
-        throw Error('该编号已在物品或装备表中，请按原编号修改具体字段');
+      const asset = table === '装备' || table === '背包';
+      const assetId = asset && /^I_(?:B1|[CG]\d+)_\d+$/.test(next);
+      const queued = list(obj[queue]);
+      const byIndex = asset && /^(?:0|[1-9]\d*)$/.test(next) && Array.isArray(obj[queue]) &&
+        (literal[i] === queue || !Object.hasOwn(rows, next) && Number(next) < queued.length);
+      if (asset && !assetId && !byIndex && next && next !== '-' && (!append || i + 2 < parts.length) &&
+          !Object.hasOwn(rows, next)) {
+        const stock = Object.values(rows).filter(value => row(value).名称 === next);
+        if (stock.length + queued.filter(it => it.名称 === next).length > 1)
+          throw new AmbiguousStock('同名物品有多组，请按原编号或新增索引修改库存');
+      }
+      if (assetId && append && parts.length === i + 2 && (Object.hasOwn(rows, next) ||
+          i === 0 && Object.hasOwn(row(obj[table === '装备' ? '背包' : '装备']), next)))
+        throw new AmbiguousStock('该编号已在物品或装备表中，请按原编号修改具体字段');
       const known = next && (Object.hasOwn(rows, next) ? next : assetId ? undefined : Object.keys(rows).find(id => {
         const data = row(rows[id]);
         return data[label] === next || data._原卡编号 === next || data._名称 === next;
       }));
-      const queued = list(obj[queue]);
       const position = next === undefined ? -1 : queued.findIndex(r => r[label] === next);
       if (i === 0 && name === 'NPC' && parts.length > 2 && position >= 0 &&
           (known || queued.slice(position + 1).some(r => r[label] === next)))
         throw Error('同名人物无法唯一寻址');
-      if (known && !(append && i + 2 === parts.length && known !== next && Array.isArray(obj[queue]))) {
+      if (byIndex) parts[i] = queue;
+      else if (known && !(append && i + 2 === parts.length && known !== next && Array.isArray(obj[queue]))) {
         parts[i] = table;
         parts[i + 1] = known;
       } else if (literal[i] === queue && Array.isArray(obj[queue])) {

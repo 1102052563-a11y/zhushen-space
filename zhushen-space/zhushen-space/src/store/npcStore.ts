@@ -13,9 +13,9 @@ import { useCharacters, type Deed } from './characterStore';
 import type { PlayerAttrs, StatusEffect } from './playerStore';
 import { normalizeTier, realmFromLevel, lvFromRealm } from '../systems/derivedStats';
 import { growthGuardCtx, guardRealmChange, guardBioStrength, logArbitration } from '../systems/npcGrowthGuard';   // 成长闸门：AI 演化期 realm/bs 变更裁决（无上下文=只合法化，行为不变）
-import type { SocketedGem, GemSlotKind } from './itemStore';
+import type { SocketedGem, GemSlotKind, InventoryItem } from './itemStore';
 import { npcRegister, npcNorm } from '../systems/ledger/npcCore';   // Step 10 事件核心·NPC 影子记账（溯源审计）+ facade 闸门归一名
-import { normalizeGradeLabel, markAccountedRemoval } from './itemStore';
+import { canStackItems, ITEM_STACK_LIMIT, MAX_ITEM_GAIN, normalizeGradeLabel, markAccountedRemoval, stackItemGain } from './itemStore';
 import { archiveNpc, type ArchiveReason, type NpcCharData } from '../systems/npcLibrary';   // NPC 图书馆：删除前全量入库（只存不删）
 
 /* 判断「列4状态」是否表示该角色【真的死亡】。
@@ -350,7 +350,7 @@ interface NpcState {
   normalizeNpcIds: () => number;          // 把 AI 自创的非法 ID(如 P_Aesc)重命名成空闲 C 编号 + 迁移技能/改写人际关系引用，返回修复数
   clearAll: () => void;
   addNpcItem: (ownerId: string, item: NpcOwnedItem) => void;
-  dedupeNpcItems: (ownerId?: string) => void;   // 合并某NPC(或全部)储存空间内同名重复物品（可堆叠累加/装备取大值）
+  dedupeNpcItems: (ownerId?: string) => void;   // 只整理同属性的普通物品，保留独立大组和单件装备
   normalizeItemGrades: () => number;   // 一次性迁移：收敛所有NPC持有物的复合品级为单一档，返回收敛件数
   updateNpcItem: (ownerId: string, itemId: string, patch: Partial<NpcOwnedItem>) => void;
   removeNpcItem: (ownerId: string, itemId: string) => void;
@@ -364,9 +364,64 @@ interface NpcState {
   applyAutonomy: (updates: Array<{ id: string; deed?: Deed; patch?: Partial<NpcRecord> }>) => void;  // 轨道A：批量套用离场自治结果（经历+相位），一次 set 防刷屏重渲染
 }
 
-/* NPC 储存空间同名堆叠：装备类（武器/防具/饰品/特殊/法宝）不堆叠，余者同名累加 */
-const NPC_NO_STACK_CATS = new Set<string>(['武器', '防具', '饰品', '特殊物品', '法宝']);
-const npcStackNorm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').toLowerCase();
+// 受审人物交接按原编号验收单行，允许大于普通堆叠上限。已拆好的普通组不能在人物端重新挤成大组。
+const NPC_ITEM_LIMIT = 999999;
+function gainNpcItem(owner: string, items: NpcOwnedItem[], item: NpcOwnedItem) {
+  const qty = item.quantity;
+  if (!Number.isSafeInteger(qty) || qty <= 0 || qty > MAX_ITEM_GAIN) throw Error('人物入库数量无效或超过单次分组上限');
+  const ids = new Set(items.map(it => it.id));
+  const occupied = ids.has(item.id);
+  let serial = 0;
+  function allocate() {
+    let id: string;
+    do { id = 'I_' + owner + '_' + String(++serial).padStart(2, '0'); } while (ids.has(id));
+    ids.add(id);
+    return id;
+  }
+  if (item.id) ids.add(item.id);
+  if (qty <= ITEM_STACK_LIMIT) {
+    // 编号碰撞不代表同一物品。精确指定已有组时不借用别组的容量，属性有别时另取空闲编号。
+    return stackItemGain(items as InventoryItem[], item as InventoryItem, allocate,
+      old => !old.equipSlot && !item.equipSlot && (!occupied || old.id === item.id));
+  }
+  const out = [...items];
+  for (let rest = qty; rest > 0; rest -= NPC_ITEM_LIMIT) {
+    const id = rest === qty && item.id && !occupied ? item.id : allocate();
+    out.push({ ...item, id, quantity: Math.min(rest, NPC_ITEM_LIMIT) });
+  }
+  return out;
+}
+
+function dedupeNpcInventory(rec: NpcRecord): NpcRecord {
+  const out: NpcOwnedItem[] = [];
+  const open = new Map<string, number[]>();
+  let changed = false;
+  for (const item of rec.items ?? []) {
+    if (item.equipSlot || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity >= ITEM_STACK_LIMIT ||
+        !canStackItems(item as InventoryItem, item as InventoryItem)) {
+      out.push(item);
+      continue;
+    }
+    const key = item.name.trim();
+    const candidates = open.get(key) ?? [];
+    const index = candidates.findIndex(i => canStackItems(out[i] as InventoryItem, item as InventoryItem));
+    let rest = item.quantity;
+    if (index !== -1) {
+      const at = candidates[index], old = out[at];
+      const amount = Math.min(ITEM_STACK_LIMIT - old.quantity, rest);
+      out[at] = { ...old, quantity: old.quantity + amount };
+      rest -= amount;
+      if (out[at].quantity === ITEM_STACK_LIMIT) candidates.splice(index, 1);
+      changed = true;
+    }
+    if (rest) {
+      candidates.push(out.length);
+      open.set(key, candidates);
+      out.push(rest === item.quantity ? item : { ...item, quantity: rest });
+    }
+  }
+  return changed ? { ...rec, items: out, updatedAt: Date.now() } : rec;
+}
 
 /* 幽灵 NPC 判定（占位名 + 零真实身份＝空壳）——**App.pruneGhostNpcs 与 NPC facade 闸门共用同一套谨慎判定**（单一来源）。
    占位名(无名 / name===id / C11-G22 式编号) 且 无任何真实身份信号 → 空壳幽灵。带任一真实身份的占位名 NPC 视作
@@ -1135,50 +1190,16 @@ export const useNpc = create<NpcState>()(
       addNpcItem: (ownerId, item) =>
         set((s) => {
           const rec = s.npcs[ownerId] ?? defaultNpcRecord(ownerId);
-          const items = [...(rec.items ?? [])];
-          const idx = items.findIndex((it) => it.id === item.id);
-          if (idx >= 0) {
-            items[idx] = { ...items[idx], quantity: items[idx].quantity + item.quantity };
-            return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
-          }
-          // 同名堆叠：可堆叠类（非武器/防具/饰品/特殊/法宝）、未装备 → 累加到已有同名同品质条目，不新建行
-          const stackable = (c?: string) => !NPC_NO_STACK_CATS.has(c ?? '');
-          if (!item.equipped && stackable(item.category)) {
-            const sIdx = items.findIndex((it) => !it.equipped && stackable(it.category) && npcStackNorm(it.name) === npcStackNorm(item.name) && npcStackNorm(it.gradeDesc) === npcStackNorm(item.gradeDesc));
-            if (sIdx >= 0) {
-              items[sIdx] = { ...items[sIdx], quantity: (items[sIdx].quantity || 1) + (item.quantity || 1) };
-              return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
-            }
-          }
-          items.push(item);
+          const items = gainNpcItem(ownerId, rec.items ?? [], item);
           return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
         }),
 
       dedupeNpcItems: (ownerId) =>
         set((s) => {
-          const stackable = (c?: string) => !NPC_NO_STACK_CATS.has(c ?? '');
-          const dedupeOne = (rec: NpcRecord): NpcRecord => {
-            const idxByKey = new Map<string, number>();
-            const out: NpcOwnedItem[] = [];
-            for (const it of rec.items ?? []) {
-              // 同主角侧 dedupeByName：装备/唯一物是独立实例，同名也可能是两件不同的 → 绝不按名合并（防悄悄吞掉 NPC 装备）。
-              // 只合并「可堆叠 + 未装备 + 未锁定」且**同名同品质**的真重复，累加数量。
-              const mergeable = stackable(it.category) && !it.equipped && !it.equipSlot && !(it as any).locked;
-              const key = mergeable ? npcStackNorm(it.name) + '|' + npcStackNorm(it.gradeDesc) : '';
-              const at = key ? idxByKey.get(key) : undefined;
-              if (!key || at === undefined) {
-                if (key) idxByKey.set(key, out.length);
-                out.push(it); continue;
-              }
-              const a = out[at];
-              out[at] = { ...a, quantity: (a.quantity || 1) + (it.quantity || 1) };   // 同一种可堆叠物 → 累加
-            }
-            return out.length === (rec.items?.length ?? 0) ? rec : { ...rec, items: out, updatedAt: Date.now() };
-          };
-          if (ownerId) { const rec = s.npcs[ownerId]; return rec ? { npcs: { ...s.npcs, [ownerId]: dedupeOne(rec) } } : s; }
+          if (ownerId) { const rec = s.npcs[ownerId]; return rec ? { npcs: { ...s.npcs, [ownerId]: dedupeNpcInventory(rec) } } : s; }
           const npcs = { ...s.npcs };
           let changed = false;
-          for (const id of Object.keys(npcs)) { const d = dedupeOne(npcs[id]); if (d !== npcs[id]) { npcs[id] = d; changed = true; } }
+          for (const id of Object.keys(npcs)) { const d = dedupeNpcInventory(npcs[id]); if (d !== npcs[id]) { npcs[id] = d; changed = true; } }
           return changed ? { npcs } : s;
         }),
 

@@ -68,9 +68,18 @@ export function addProduct(item: Parameters<ReturnType<typeof useItems.getState>
   const before = useItems.getState().items;
   useItems.getState().addItem(item, 'production');
   const after = useItems.getState().items;
-  // addItem 允许新增一行或堆叠到同名同品级的原条目。
-  const changed = after.find((it, i) => before[i] !== it);
-  if (!changed || !Number.isSafeInteger(changed.quantity) || changed.quantity !== (before.find(x => x.id === changed.id)?.quantity ?? 0) + item.quantity) {
+  // 同一批产物可能先补满原堆再分到新编号。按编号核对各行实增量，不只看第一行。
+  const old = new Map(before.map(it => [it.id, it]));
+  let received = 0;
+  for (const row of after) {
+    const prior = old.get(row.id);
+    old.delete(row.id);
+    if (prior === row) continue;
+    const delta = row.quantity - (prior?.quantity ?? 0);
+    if (row.name !== item.name || !Number.isSafeInteger(delta) || delta <= 0) throw Error('「' + item.name + '」入库明细有误。');
+    received += delta;
+  }
+  if (old.size || received !== item.quantity) {
     throw Error('「' + item.name + '」未能入库。');
   }
 }

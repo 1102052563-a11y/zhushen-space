@@ -1,5 +1,5 @@
 import { useCharacters, type Skill } from '../../store/characterStore';
-import { markAccountedRemoval, useItems, type InventoryItem } from '../../store/itemStore';
+import { ITEM_STACK_LIMIT, isStackableCat, markAccountedRemoval, stackItemGain, useItems, type InventoryItem } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
 import type { NpcOwnedItem } from '../../store/npcStore';
 import { itemCommit, itemsToSigMap } from '../ledger/itemCore';
@@ -59,7 +59,8 @@ type Sheet = { row: Row; table: string };
 // 主角分背包和装备，人物把两者放在一个背包。已存在的对象只改动有变化的字段，
 // 包括原本未出现在变量表里的存档内容。新增数组的每一项都单独分配编号。
 function mapRows<T extends Asset>(prefix: string, list: T[], before: Row, after: Row, tables: string[],
-  apply: (old: Row, row: Row, source?: T) => T | undefined, reserved: Asset[] = []) {
+  apply: (old: Row, row: Row, source?: T) => T | undefined, reserved: { id: string }[] = [],
+  expand?: (item: T, allocate: () => string) => T[]) {
   const original = new Map<string, Row>(), current = new Map<string, Sheet>();
   const additions: Sheet[] = [];
   for (const table of tables) {
@@ -86,11 +87,17 @@ function mapRows<T extends Asset>(prefix: string, list: T[], before: Row, after:
     const updated = apply(prev ?? {}, next.row, source);
     if (updated) result.push(updated);
   }
+  function allocate() {
+    let id: string;
+    do { id = prefix + String(++serial).padStart(2, '0'); } while (ids.has(id));
+    ids.add(id);
+    return id;
+  }
   function add({ row, table }: Sheet, key = '') {
     if (!Object.keys(row).length) return;
     let id = str(row._编号 ?? row.编号 ?? (key.startsWith(prefix) ? key : ''));
     if (!id || ids.has(id) || ['constructor', 'prototype', '__proto__'].includes(id)) {
-      do { id = prefix + String(++serial).padStart(2, '0'); } while (ids.has(id));
+      id = allocate();
     }
     ids.add(id);
     const fallback = table.includes('装备') ? { 类型: '其他物品' } : {};
@@ -102,7 +109,8 @@ function mapRows<T extends Asset>(prefix: string, list: T[], before: Row, after:
   }
   for (const [key, entry] of current) if (!same(original.get(key), entry.row)) add(entry, key);
   for (const entry of additions) add(entry);
-  return result;
+  // 原始新增行先分配编号，再为溢出组取号。这样拆组不改变后续新增行的编号和交易索引。
+  return expand ? result.flatMap(it => expand(it, allocate)) : result;
 }
 
 export function nativeSkills(id: string, list: Skill[], before: Row, after: Row): Skill[] {
@@ -115,6 +123,8 @@ export function nativeSkills(id: string, list: Skill[], before: Row, after: Row)
 
 export function nativeInventory(id: string, list: NpcOwnedItem[], before: Row, after: Row): NpcOwnedItem[] {
   const equipped = new Set<NpcOwnedItem>();
+  const split = new Set<NpcOwnedItem>();
+  const bag = useItems.getState();
   const next = mapRows('I_' + id + '_', list, before, after, ['背包', '物品', '装备', '新增物品', '新增装备'], (old, row, source) => {
     const base = source ?? { id: '', name: '', category: '凡物', gradeDesc: '', effect: '', quantity: 1, equipped: false,
       tags: [], addedAt: Date.now() };
@@ -138,8 +148,12 @@ export function nativeInventory(id: string, list: NpcOwnedItem[], before: Row, a
     const item = { ...base, ...patch };
     if (item.equipped && item.equipSlot && patch.equipped) equipped.add(item);
     if (changed(old, row, '属性加成')) item.effect = itemEffectWithBonus(item.effect, row.属性加成, item.affix, item.combatStat);
+    // 原生新增行相互独立。明确为普通物品时才拆分本轮入库，未分类的自由数据及未变动的旧库存照旧保留。
+    if (id === 'B1' && (source || row.类型) && item.quantity > ITEM_STACK_LIMIT && item.quantity > (source?.quantity ?? 0) &&
+        isStackableCat(item.category) && !item.equipped && !isBoundScythe(item as InventoryItem)) split.add(item);
     return item;
-  }, id === 'B1' ? [...useItems.getState().recentlyDeleted,...useItems.getState().personalVault] : []);
+  }, id === 'B1' ? [...bag.recentlyDeleted, ...bag.personalVault, ...(bag.panelEvents ?? []).flatMap(e => e.items)] : [],
+  (it, allocate) => split.has(it) ? stackItemGain([], it as InventoryItem, allocate) : [it]);
   if (next === list) return list;
   // 原生模式直接写整张背包，整行删除也须保留传承实物。常规耐久和换装照常结算。
   if (id === 'B1') for (const old of list) {
@@ -173,12 +187,20 @@ export function previewTradeAssets(before: Row, after: Row, paths: readonly stri
   return snapshot;
 }
 
-function trades(before: Row, after: Row, paths: readonly string[], previewCash?: (coin: Coin, amount: number) => void) {
+// 交易中仅声明名称时仍可定位唯一库存；给出了品级、效果等属性时不能沿用同名异物的行。
+const identity = ['名称', '类型', '细分类型', '品级', '效果', '主动效果', '持续时长', '属性加成', '词缀', '数值', '攻防', '需求',
+  '耐久', '宝石属性', '宝石部位', '宝石套装', '评分'];
+function matchesGoods(item: Row, goods: Row) {
+  return identity.every(k => goods[k] == null || goods[k] === '' || same(goods[k], item[k]));
+}
+
+function trades(before: Row, after: Row, paths: readonly string[], recordCash: (coin: Coin, amount: number) => void) {
   const events = rows(after.交易事件);
   if (!events.length) return;
   const explicit = (path: string) => paths.some(p => p === path || path.startsWith(p + '/'));
   const cash = new Map<Coin, number>();
   const stock = new Map<string, { item: Row; change: number }>();
+  const incoming: Row[] = [];
   type Delivery = { item: Row; change: number; peer: string };
   const people = new Map<string, Map<string, Delivery>>();
   const local = str(object(after.世界).当地货币名) || '当地货币';
@@ -198,14 +220,18 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
       // 存量原编号优先于名称。新增索引只对应自己的队列，禁止把同名第一组当作交割目标。
       let found = owned.find(([id]) => id === key);
       let fresh = found ? undefined : added.find(([id]) => id === ref);
-      if (!found && !fresh) {
-        const existing = owned.filter(([, it]) => it.名称 === key);
-        const recent = added.filter(([, it]) => it.名称 === key || it.编号 === key || it._编号 === key);
+      if (found || fresh) {
+        if (!matchesGoods(found?.[1] ?? fresh![1], goods)) throw Error('交易物品属性与对应编号不符');
+      } else {
+        const existing = owned.filter(([, it]) => it.名称 === key && matchesGoods(it, goods));
+        const recent = added.filter(([, it]) => (it.名称 === key || it.编号 === key || it._编号 === key) && matchesGoods(it, goods));
         if (existing.length + recent.length > 1) throw Error('同名物品有多组，请按原编号交易');
         if (/^(?:I_(?:B1|[CG]\d+)_\d+|\/(?:stat_data\/)?(?:新增)?(?:物品|装备|背包)\/)/.test(key))
           throw Error('交易物品编号或新增索引不存在');
         found = existing[0];
         fresh = recent[0];
+        if (!found && !fresh && side === '交出' && owned.some(([, it]) => it.名称 === key))
+          throw Error('交易物品属性与库存不符');
       }
       if (side === '交出' && !fresh && isBoundScythe(useItems.getState().items.find(v => v.id === (found?.[0] ?? key)))) {
         throw Error(SCYTHE_LOCK);
@@ -216,9 +242,11 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
       if (units === undefined || !Number.isSafeInteger(units) || units < 1) throw Error('交易数量须为正整数');
       const change = (side === '交出' ? -1 : 1) * units;
       // 新增物品的数量即最终数量。已有物品收到多笔交易时合计，明确写过数量则直接采用该值。
-      if (!fresh && (found || name)) {
-        const id = found?.[0] ?? name;
+      if (found) {
+        const id = found[0];
         stock.set(id, { item, change: (stock.get(id)?.change ?? 0) + change });
+      } else if (!fresh && name && change > 0) {
+        incoming.push({ ...item, _编号: undefined, 编号: undefined, 已装备: false, 槽位: '', 数量: change });
       }
       const peer = str(goods.对方物品编号);
       if (peer && (!other || !name || type !== '赠送' && type !== '转移')) throw Error('对方物品编号缺少交接对象');
@@ -249,6 +277,7 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
     }
   }
   for (const [id, { item, change }] of stock) move(before, after, '', id, item, change);
+  if (incoming.length) after.新增物品 = [...rows(after.新增物品), ...incoming];
   // 人物侧交接也合入同一份候选变量，随后由人物映射一次写入。
   for (const [target, bag] of people) {
     let matched = false;
@@ -286,12 +315,7 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
   for (const [coin, amount] of cash) {
     const group = coin === '当地货币' ? '世界' : '主角';
     if (!amount || explicit('/' + group + '/' + coin) || changed(object(before[group]), object(after[group]), coin)) continue;
-    if (previewCash) previewCash(coin, amount);
-    else if (coin === '当地货币') useMisc.setState(s => ({ localCurrency: s.localCurrency + amount }));
-    else {
-      const bag = useItems.getState();
-      bag.setCurrency({ [coin]: bag.currency[coin] + amount });
-    }
+    recordCash(coin, amount);
   }
 }
 
@@ -308,9 +332,14 @@ function commitInventory(previous: InventoryItem[], items: InventoryItem[]) {
 }
 
 export function applyNativeAssets(before: Row, after: Row, paths: readonly string[] = []): void {
-  trades(before, after, paths);
+  const cash = new Map<Coin, number>();
+  trades(before, after, paths, (coin, amount) => cash.set(coin, amount));
   const bag = useItems.getState();
   const items = nativeInventory('B1', bag.items, before, after) as InventoryItem[];
+  for (const [coin, amount] of cash) {
+    if (coin === '当地货币') useMisc.setState(s => ({ localCurrency: s.localCurrency + amount }));
+    else bag.setCurrency({ [coin]: useItems.getState().currency[coin] + amount });
+  }
   if (items !== bag.items) {
     // 回收站和普通模式共享编号序列，避免下一楼把刚用尽的物品编号发给新品。已转交的物品不进回收站。
     const owned = new Set(items.map(it => it.id));

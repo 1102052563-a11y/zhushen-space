@@ -364,7 +364,9 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
       const panelTrades: PanelEntry[] = [];
       const panelSkips = guard.stripMvu(current.data, next, panelTrades);
-      const priorGrants = facilityGranted.filter(name => !guard.freshGrant(name));
+      // 已有逐编号回执的实物由 stripMvu 按属性核销一次。旧的纯名称列表不能再吞掉另一品级的收入。
+      const recorded = new Set(panelEvents.flatMap(event => event.items.filter(it => it.delta > 0).map(it => itemKey(it.name))));
+      const priorGrants = facilityGranted.filter(name => !recorded.has(itemKey(name)) && !guard.freshGrant(name));
       inferHandovers(tradeBase, next, storyFacts(narrative), patch, repairs, panelEvents);
       const trades = planTrades(tradeBase, next, narrative, priorGrants, patch, input);
       protectOutfit(current.data, next, patch, trades.soldIds, input, narrative, repairs);
@@ -378,7 +380,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       reconcileGrants(next, priorGrants);
       checkVaultGains(next,narrative);
       const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
-      const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld, repairs);
+      const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld, repairs, trades.purchases);
       const local = itemKey(field(next.世界, '当地货币名'));
       if (local && [next.新增装备, next.新增物品].some(rows =>
         Array.isArray(rows) && rows.some(row => itemKey(field(row, '名称')) === local))) {

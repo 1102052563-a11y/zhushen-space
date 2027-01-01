@@ -52,7 +52,7 @@ export function opOf(type: string): ItemOp {
   return OP_MAP[type] ?? 'other';
 }
 
-/** 名称归一化：去标点/空格 + 去「的/之」等虚词（与 itemStore/stateParser 同口径）。*/
+/** 名称归一化仅供旧操作、引用和收支使用。 */
 const norm = (x: unknown) =>
   String(x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').trim().toLowerCase();
 
@@ -73,13 +73,19 @@ export function digestOf(cmd: CmdLike): string {
   const item = d.item ?? d;
   switch (op) {
     case 'create':
-      return [
+      // 按解析器使用的字段取值。效果中的负号、小数点与物品编号均有意义。
+      return JSON.stringify([
         'create',
-        norm(item?.['1'] ?? item?.name),
-        norm(item?.['3'] ?? item?.grade ?? item?.quality),
+        item?.['0'] ?? item?.id ?? '', String(item?.['1'] ?? item?.name ?? '').trim(),
+        item?.['2'] ?? item?.category ?? item?.type ?? '', item?.subType ?? item?.subtype ?? '',
+        item?.['3'] ?? item?.grade ?? item?.gradeDesc ?? item?.quality ?? '',
         norm(d.owner ?? item?.owner ?? 'B1'),
-        norm(item?.['4'] ?? item?.effect),
-      ].join('|');
+        item?.['4'] ?? item?.effect ?? '', Number(item?.['5'] ?? item?.quantity ?? 1),
+        item?.attrBonus ?? item?.属性加成, item?.activeEffect, item?.activeDuration, item?.condBonus,
+        item?.combatStat ?? item?.attack ?? item?.defense, item?.requirement, item?.durability, item?.affix,
+        item?.score, item?.acquisition ?? d.acquisition, item?.origin, item?.numeric, item?.tags,
+        item?.combat, item?.rules, item?.cost, item?.effects, item?.target, item?.cooldown,
+      ]);
     case 'currency':
       return [
         'currency',

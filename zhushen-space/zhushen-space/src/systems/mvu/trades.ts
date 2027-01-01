@@ -1,5 +1,5 @@
 import * as z from 'zod/mini';
-import { isStackableCat, useItems } from '../../store/itemStore';
+import { ITEM_STACK_LIMIT, MAX_ITEM_GAIN, isStackableCat, useItems } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
 import { replayedSettlementGrant } from '../settlementReplay';
 import { panelGuard } from '../panelGuard';
@@ -53,7 +53,10 @@ function goodsIndex(before: Data, after: Data) {
     } else if (equipment && !gearChest(row)) {
       quantity = 1;
     } else {
-      quantity = boundedNumber(equipment ? row.数量 ?? 1 : row.数量, '物品初始数量', 1, 9999);
+      const amount = mvuNumericInput(equipment ? row.数量 ?? 1 : row.数量);
+      const maximum = !equipment && isStackableCat(String(row.类型)) ? MAX_ITEM_GAIN : ITEM_STACK_LIMIT;
+      check(amount !== undefined && Number.isSafeInteger(amount) && amount > 0 && amount <= maximum, name + '物品初始数量越界');
+      quantity = amount;
     }
     check(!entries.has(id), '背包和装备编号重复，无法确认交付对象');
     entries.set(id, { id, name, old, row, previous: Number(old?.数量 ?? 0), quantity });
@@ -97,7 +100,8 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
   const skipped: string[] = [];
   const reviewed = new Map<Coin, bigint>();
   const recipients = new Set<string>();
-  const result = { summary, skipped, soldIds, receivedIds, recipients, verify() { for (const test of checks) test(); } };
+  const purchases = new Set<object>();
+  const result = { summary, skipped, soldIds, receivedIds, recipients, purchases, verify() { for (const test of checks) test(); } };
   const positions = tradePositions(patch, next.交易事件);
   function location(indices: number[]) {
     return positions ? 'JSONPatch 第' + indices.map(i => positions[i]).join('、') + '条' :
@@ -143,6 +147,7 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
     // 合计后再处理上限，避免多笔大额扣款分别截断、实际少付。
     changes.set(key, (changes.get(key) ?? BigInt(0)) + BigInt(amount));
   }
+  const receipts = new Set<string>();
   function move(entry: Entry, amount: number) {
     const { id, name, old, row, previous, quantity } = entry;
     check(name && amount && !spent.has(id), '同一物品不能重复成交或空发，' + id);
@@ -163,6 +168,19 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
       check(amount > 0 && quantity === amount, name + '新物品与成交数量不符');
       const key = itemKey(name);
       check(!facilityGranted.some(g => itemKey(g) === key), name + '已由设施发放，不能重复购买');
+      purchases.add(row);
+    }
+    // 同一笔购买可以补满旧行并生成多行。背包规划器逐编号验收，交易层另核本轮同名总量。
+    if (amount > 0 && isStackableCat(String((old ?? row).类型)) && !id.startsWith('/新增装备/')) {
+      if (receipts.has(name)) return;
+      receipts.add(name);
+      const group = [...inventory.values()].filter(it => it.name === name);
+      checks.push(() => {
+        const expected = group.reduce((sum, it) => sum + BigInt(it.old ? Number(it.row.数量) : it.quantity), 0n);
+        const actual = useItems.getState().items.filter(it => it.name === name).reduce((sum, it) => sum + BigInt(it.quantity), 0n);
+        check(actual === expected, name + '实际分组入库数量不符');
+      });
+      return;
     }
     checks.push(() => {
       const found = useItems.getState().items.filter(it => old ? it.id === id : itemKey(it.name) === itemKey(name));
@@ -232,11 +250,11 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
       let n = 数量;
       if (!it.old) {
         const single = id.startsWith('/新增装备/') && !gearChest(it.row);
-        n = boundedNumber(n, '新收物品数量', 1, single ? 1 : 9999);
+        const max = single ? 1 : id.startsWith('/新增物品/') && isStackableCat(String(it.row.类型)) ? MAX_ITEM_GAIN : ITEM_STACK_LIMIT;
+        check(n <= max, '新收物品数量越界');
       } else if (!out) {
         const capacity = Number.MAX_SAFE_INTEGER - it.previous;
-        check(capacity > 0, it.name + '库存已满');
-        n = boundedNumber(n, '接收物品数量', 1, capacity);
+        check(n <= capacity && n <= MAX_ITEM_GAIN, it.name + '库存已满或接收数量越界');
       }
       if (gift && partner) {
         const transfer = mirrorTransfer(before, next, partner, it.old ?? it.row, n, out,

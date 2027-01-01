@@ -5,7 +5,9 @@ import { boundedNumber, mvuNumericInput } from './limits';
 import { usePlayer } from '../../store/playerStore';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
 import { useGemSets } from '../../store/gemSetStore';
-import { ITEM_GRADES, isResourcePseudoItem, isStackableCat, scoreToGradeNum, socketsOf, useItems, type InventoryItem } from '../../store/itemStore';
+import { ITEM_GRADES, ITEM_STACK_LIMIT, MAX_ITEM_GAIN, canStackItems, isResourcePseudoItem, isStackableCat,
+  scoreToGradeNum, socketsOf, stackItemGain, useItems, type InventoryItem } from '../../store/itemStore';
+import { panelItemReserved } from '../panelHistory';
 import { isLockedKey, lkItemField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { isEquippableCategory, normalizeEquipSlot } from '../equipSlots';
@@ -95,7 +97,8 @@ function freshId(prefix: string, rows: { id: string }[]) {
   }
   for (let i = max + 1; ; i++) {
     const id = prefix + String(i).padStart(2, '0');
-    if (!ids.has(id) && (prefix !== 'I_B1_' || !useLocks.getState().locksWithPrefix(lkItemField(id, '')).length)) return id;
+    if (!ids.has(id) && (prefix !== 'I_B1_' || !panelItemReserved(id) &&
+      !useLocks.getState().locksWithPrefix(lkItemField(id, '')).length)) return id;
   }
 }
 
@@ -225,7 +228,7 @@ const gemFields = {
 };
 const ordinaryAdd = z.strictObject({
   ...itemFields, ...gemFields, 名称: line(64), 类型: z.enum([...ordinaryTypes, '特殊物品']), 属性加成: optional(512),
-  数量: numericField('物品初始数量', 1, 9999), 效果: z.union([z.literal(''), line(4096)]),
+  数量: numericField('物品初始数量', 1).check(z.maximum(MAX_ITEM_GAIN)), 效果: z.union([z.literal(''), line(4096)]),
 });
 
 // 只在宽松模式处理本轮新增的主角物品。没有评分时，重要物品这个分类本身不能证明它是普通物品。
@@ -347,13 +350,14 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '      - 数值为对象，可更新 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。只改本轮发生变化的数值。',
     '      - 强化、觉醒、进阶、工艺、套装、镶嵌和底层配置由游戏系统维护。宝石可填宝石部位（武器、防具、饰品、通用）、宝石属性、宝石套装（已存在的套装键）。',
     '      - ' + loadoutDetailRules('item').replaceAll('\n', '\n      - '),
-    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '、特殊物品（仅宝箱）。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。已知品级写品级，获得途径写实际来源。明确普通的通行凭证和日用耗材可填白色，特殊品级不明时不要猜。新增物品不照抄旧物的编号、已装备、已锁定、下划线字段或空数值对象。借用品注明出借人和归还条件，交还时按原编号扣减。装备另走 /装备/-，这里不写货币、点数。除来源不同的新掉落宝箱外，不重复新增同名物品。',
+    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（正整数）、效果。类型限' + ordinaryTypes.join('、') + '、特殊物品（仅宝箱）。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。已知品级写品级，获得途径写实际来源。明确普通的通行凭证和日用耗材可填白色，特殊品级不明时不要猜。新增物品不照抄旧物的编号、已装备、已锁定、下划线字段或空数值对象。借用品注明出借人和归还条件，交还时按原编号扣减。装备另走 /装备/-，这里不写货币、点数。',
+    '      - 购买、拾取、开箱和任务奖励得到的同名物品，品级、类型或效果不同必须分别新增，不改旧组属性。普通堆叠物品填写实得总数，每组上限9999，程序补满兼容组后自动分组。同一份收入不要再写旧组增量。购买按原新增队列下标引用一次，不为拆组重复写交易。',
   ].join('\n');
   return { data, rules };
 }
 
 export function planInventory(before: Data, after: Data, narrative = '', soldIds: ReadonlySet<string> = new Set(),
-  input = '', repairs?: string[], onDose?: (item: InventoryItem, qty: number) => void): () => void {
+  input = '', repairs?: string[], onDose?: (item: InventoryItem, qty: number) => void, purchases?: ReadonlySet<object>): () => void {
   record(before, roots);
   record(after, roots);
   additions(before.新增物品, 0);
@@ -370,6 +374,12 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     if (!parsed.success) check(false, '背包「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, parsed.error.issues, '物品'));
     if (parsed.data.名称) reserveName(parsed.data.名称, names);
     const quantity = parsed.data.数量;
+    if (quantity != null && quantity > source.quantity && isStackableCat(source.category)) {
+      check(!source.archived, '已收纳物品不能直接增加库存');
+      check(quantity - source.quantity <= MAX_ITEM_GAIN, '物品入库数量超过单次分组上限');
+      check(!['名称', '品级', '类型', '细分类型', '效果', '主动效果', '持续时长', '词缀', '数值', '条件加成'].some(k => k in patch),
+        '增加数量不能改写原组品级或效果，请将新物品按实际属性另行入库');
+    }
     const removal = quantity != null && quantity < source.quantity
       ? itemRemoval(source, items, quantity, narrative, soldIds.has(source.id), false, parsed.data.耐久)
       : undefined;
@@ -394,7 +404,9 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     for (const { source, qty } of doses) onDose?.(source, qty);
   }
   const distinctDrops = new Set<string>();
+  const grants = new Map<string, boolean>();
   const added: NewItem[] = additions(after.新增物品).map((row, index) => {
+    const purchased = purchases?.has(row) ?? false;
     if (relaxed && typeof row.来源 === 'string' && (!Object.hasOwn(row, '获得途径') || row.获得途径 === row.来源)) {
       const { 来源, ...fields } = row;
       row = { ...fields, 获得途径: 来源 };
@@ -419,10 +431,57 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
         return item;
       }
     }
-    reserveName(item.name, names);
+    if (isStackableCat(item.category)) {
+      const key = itemKey(item.name);
+      check(!items.some(old => itemKey(old.name) === key && !isStackableCat(old.category)), '已有同名不可堆叠物品');
+      // 相同物品的不同品级、效果、来源或数量可以同轮入库。完全相同的重复行须有各自的成交明细。
+      const signature = JSON.stringify(item);
+      check(!grants.has(signature) || (grants.get(signature) && purchased), '重复新增同一物品，请合计数量或分别引用成交明细');
+      grants.set(signature, purchased);
+      reserveName(item.name, new Set());
+      names.add(key);
+    } else {
+      check(item.quantity <= ITEM_STACK_LIMIT, '非堆叠物品初始数量越界');
+      reserveName(item.name, names);
+    }
     return item;
   });
+  // 队列下标是交易引用，拆组只在写入前规划，不改新增队列，也不挪动已指定的扣减组。
+  const initial = useItems.getState();
+  const nextId = (rows: InventoryItem[]) => freshId('I_B1_', [...rows, ...initial.recentlyDeleted, ...initial.personalVault]);
+  const touched = new Set(edits.map(e => e.source.id));
+  const gained = new Set(added.map(it => itemKey(it.name)));
+  let projected = items;
+  for (const { source, patch } of edits) {
+    const qty = patch.quantity;
+    if (qty == null || qty <= source.quantity || !isStackableCat(source.category)) continue;
+    check(qty === ITEM_STACK_LIMIT || !added.some(it => canStackItems(source, it)),
+      '同一组物品同时新增和直接增加数量，请核对是否重复入库');
+    const limit = Math.max(ITEM_STACK_LIMIT, source.quantity);
+    if (qty <= limit) continue;
+    check(canStackItems(source, source), '该物品不能自动拆分，请核对原编号');
+    gained.add(itemKey(source.name));
+    patch.quantity = limit;
+    projected = stackItemGain(projected, { ...source, quantity: qty - limit }, nextId, () => false);
+    repairs?.push('「' + castFieldLabel(source.name) + '」超过单组上限，剩余 ' + (qty - limit) + ' 份另行分组');
+  }
+  for (const item of added) {
+    projected = stackItemGain(projected, item, nextId, old => !touched.has(old.id));
+  }
+  const fills = projected.slice(0, items.length).flatMap((row, i) =>
+    row === items[i] ? [] : [{ source: items[i], quantity: row.quantity }]);
+  const created = projected.slice(items.length);
   const validate = () => {
+    const current = useItems.getState();
+    if (gained.size) {
+      const before = items.filter(it => gained.has(itemKey(it.name)));
+      const now = current.items.filter(it => gained.has(itemKey(it.name)));
+      check(before.length === now.length && before.every((row, i) => row === now[i]), '同名库存已变化或已发放，请重新核对');
+      const reserved = new Set([...current.items, ...current.recentlyDeleted, ...current.personalVault].map(it => it.id));
+      for (const it of created) check(!reserved.has(it.id) && !panelItemReserved(it.id) &&
+        !useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length, '新增物品编号已被占用或锁定');
+      for (const { source } of fills) check(canStackItems(source, source), '合并目标已锁定或不可堆叠');
+    }
     for (const { source, patch } of edits) {
       check(useItems.getState().items.includes(source), '背包物品在结算前已变化');
       checkItemRemovalLock(source, patch);
@@ -433,15 +492,16 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
   return () => {
     validate();
     const bag = useItems.getState();
-    for (const it of added) {
-      const key = itemKey(it.name);
-      check(!bag.items.some(old => itemKey(old.name) === key &&
-        !(distinctDrops.has(key) && items.includes(old))), '物品同名或已发放');
-    }
     for (const { source, patch, removal } of edits) writeItem(source, patch, removal);
-    for (const it of added) {
-      const id = freshId('I_B1_', [...items, ...useItems.getState().items, ...bag.recentlyDeleted, ...bag.personalVault]);
-      bag.addItem({ ...it, id });
+    for (const { source, quantity } of fills) writeItem(source, { quantity });
+    for (const it of created) bag.addItem(it, 'mvu');
+    if (gained.size) {
+      const actual = new Map(useItems.getState().items.map(it => [it.id, it]));
+      for (const row of [...created, ...fills.map(f => ({ ...f.source, quantity: f.quantity }))]) {
+        const saved = actual.get(row.id);
+        check(saved && saved.quantity === row.quantity && saved.name === row.name && saved.category === row.category &&
+          saved.effect === row.effect, '物品分组入库结果与计划不符');
+      }
     }
   };
 }

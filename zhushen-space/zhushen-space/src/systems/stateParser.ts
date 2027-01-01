@@ -1,10 +1,10 @@
 import { initialItemDetails } from './loadoutItemDetails';
 import { generatedCombatStat } from './combatEquipment';
 import { normalizeTier, realmFromLevel } from './derivedStats';
-import type { ItemCategory } from '../store/itemStore';
+import type { InventoryItem, ItemCategory } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { transferCurrencyType } from './transferCurrency';
-import { useItems, normalizeGradeLabel, isResourcePseudoItem } from '../store/itemStore';
+import { canStackItems, useItems, normalizeGradeLabel, isResourcePseudoItem, stackItemGain } from '../store/itemStore';
 import { nameEq, useCharacters } from '../store/characterStore';
 import { useNpc, defaultNpcRecord, isNpcId } from '../store/npcStore';
 import { useFaction } from '../store/factionStore';
@@ -15,7 +15,7 @@ import { useSettings } from '../store/settingsStore';
 import { resolveEquipSlot, isRetiredSlot } from './equipSlots';
 import { transferOwnedItem, TransferRejected } from './ownedTransfer';
 import { rethrowInStateTransaction } from './stateTransactionCore';
-import { itemCreate, receivedItemEvent } from './ledger/itemCore';
+import { receivedItemEvent } from './ledger/itemCore';
 import { playerUnmetRequirements } from './playerAttrs';
 import { opOf, refOf, isBatchDup, newBatch, recordItem, currencyDupKey, isCurrencyApplied, itemPhaseRefsOfTurn, type ItemOp, type ItemEditResult, type LedgerCtx } from './ledger/itemLedger';
 
@@ -331,16 +331,6 @@ export function stripPreviewRewardCurrency(raw: string, cmds: ItemCommand[]): { 
 const STACKABLE_CATS = new Set<ItemCategory>(['消耗品', '材料', '凡物', '丹药', '灵药', '符箓']);
 function isStackableCat(rawCategory?: string): boolean {
   return STACKABLE_CATS.has(normalizeCategory(String(rawCategory ?? '')));
-}
-/* 在 list 中找到一件「同名 + 同（归一化）分类 + 未装备」的可堆叠物品，用于累加数量去重 */
-function findStackTarget(list: any[], name: string, rawCategory: string): any | null {
-  if (!isStackableCat(rawCategory)) return null;
-  const cat = normalizeCategory(rawCategory);
-  const key = normName(name);
-  if (!key) return null;
-  return (list ?? []).find(
-    (it) => !it.equipped && normName(it.name) === key && normalizeCategory(String(it.category)) === cat,
-  ) ?? null;
 }
 
 /* 外观兜底：AI 没填 appearance(生图依据)时，用已有字段合成一段非空视觉描述，杜绝详情页「外观空白」。
@@ -664,6 +654,8 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
           [name, item.subType ?? item.subtype, item['4'] ?? item.effect].join(' '), item.score);
       };
 
+      const qty = Number(item['5'] ?? item.quantity ?? 1);
+      if (!Number.isSafeInteger(qty) || qty <= 0) throw Error('新获物品数量须为正整数');
       // 非玩家物品 → 写入 NPC 持有物而非玩家背包
       if (owner !== 'B1') {
         const npcStore = useNpc.getState();
@@ -671,15 +663,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         if (!npcStore.npcs[owner]) {
           npcStore.upsertNpc(owner, defaultNpcRecord(owner));
         }
-        const npcQty = parseInt(item['5'] ?? item.quantity ?? '1') || 1;
         const npcRawCat = item['2'] ?? item.category ?? '其他物品';
-        // 同名可堆叠消耗品 → 累加数量，避免不同回合重复生成
-        const npcStack = findStackTarget(npcStore.npcs[owner]?.items ?? [], name, String(npcRawCat));
-        if (npcStack) {
-          npcStore.updateNpcItem(owner, npcStack.id, { quantity: (npcStack.quantity || 1) + npcQty });
-          console.log(`[Item] NPC ${owner} 堆叠 ${name} +${npcQty} → 共 ${(npcStack.quantity || 1) + npcQty}`);
-          break;
-        }
         // 跨 NPC 同款装备拦截（仅同一批 createItem 内、仅装备类）：同一件 name+品级 的装备本批已发给别的 NPC → 跳过，
         // 防「给一个队友买/获得一套装备，AI 却把同款复制塞进每个在场 NPC 的包里」。可堆叠消耗品不受限（多人各持同款药剂合理）。
         if (npcEquipDupCtx && isEquippable(String(npcRawCat))) {
@@ -697,13 +681,13 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         const prefix = `I_${owner}_${Date.now()}`;
         let nextId = typeof supplied === 'string' && supplied.trim() && !occupied.has(supplied) ? supplied : prefix;
         for (let i = 1; occupied.has(nextId); i++) nextId = prefix + '_' + i;
-        npcStore.addNpcItem(owner, {
+        const grant = {
           id:         nextId,
           name,
           category:   item['2'] ?? item.category ?? '其他物品',
           gradeDesc:  normGrade,
           ...initialItemDetails(item, data, npcRawCat === '宝石'),
-          quantity:   parseInt(item['5'] ?? item.quantity ?? '1') || 1,
+          quantity:   qty,
           equipped:   false,
           appearance: synthAppearance(item, name, String(npcRawCat), normGrade),
           tags:       Array.isArray(item.tags) ? item.tags : undefined,
@@ -720,30 +704,29 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
           killCount:   item.killCount != null ? String(item.killCount) : (item.kills != null ? String(item.kills) : undefined),
           numeric:    combatPayload(item),
           addedAt:    Date.now(),
-        });
+        };
+        if (isStackableCat(npcRawCat)) {
+          const existing = useNpc.getState().npcs[owner]?.items ?? [];
+          let serial = Date.now();
+          occupied.add(nextId);
+          const items = stackItemGain(existing as InventoryItem[], grant as InventoryItem, () => {
+            while (occupied.has(nextId)) nextId = 'I_' + owner + '_' + ++serial;
+            occupied.add(nextId);
+            return nextId;
+          });
+          // 旧入口会按同名同品级二次合并。只有未建档时沿用它登记首件，其余直接保留规划好的分组。
+          if (!useNpc.getState().npcs[owner]) npcStore.addNpcItem(owner, items[0]);
+          npcStore.upsertNpc(owner, { items });
+        } else npcStore.addNpcItem(owner, grant);
         console.log(`[Item] NPC ${owner} 物品: ${name} x${item['5'] ?? 1}（已写入NPC档案）`);
         break;
       }
 
       // owner === 'B1' → 写入玩家背包（原有逻辑）
       const category = normalizeCategory(item['2'] ?? item.category ?? item.type ?? '其他物品');
-      const qty = parseInt(item['5'] ?? item.quantity ?? '1') || 1;
-      // 同名可堆叠消耗品 → 累加数量，避免不同回合重复生成同名条目（装备/唯一物不堆叠）
-      const stackTarget = findStackTarget(store.items, name, category);
-      if (stackTarget) {
-        store.updateItem(stackTarget.id, {
-          quantity: (stackTarget.quantity || 1) + qty,
-          effect: stackTarget.effect || initialItemDetails(item, data, category === '宝石').effect,
-          appearance: stackTarget.appearance || synthAppearance(item, name, category, normGrade),
-        });
-        // 堆叠绕过了 addItem 的影子流水。只登记本次增量，沿用实际保留下来的名称、品级。
-        if (qty > 0) itemCreate(stackTarget.name, stackTarget.gradeDesc, qty, { source: 'createItem' });
-        console.log(`[Item] 堆叠 ${name} +${qty} → 共 ${(stackTarget.quantity || 1) + qty}`);
-        break;
-      }
-      // 是否重复生成交由 AI 判断（同 id 走更新累加；新 id 同名则按 AI 意图新建，不再机械复用 id 去重）
+      // 由 addItem 在拿到完整属性后核对堆叠、余量和流水。新获物复用原编号不能覆盖旧库存。
       const wantId: string | undefined = item['0'] ?? item.id;
-      store.addItem({
+      const gain = {
         id: wantId,
         name,
         category,
@@ -766,7 +749,18 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         score:       item.score != null ? String(item.score) : undefined,
         intro:       item.intro ?? item.desc,
         killCount:   item.killCount != null ? String(item.killCount) : (item.kills != null ? String(item.kills) : undefined),
-      }, cmd.settlementStackId ? 'production' : undefined, cmd.settlementChestId ?? cmd.settlementStackId);
+      };
+      // 老式材料结算只报名称和数量。只在属性唯一且其他字段全都兼容时沿用原品级、效果。
+      if (category === '材料' && !gain.gradeDesc && !gain.effect && !cmd.settlementChestId) {
+        const same = (store.items as InventoryItem[]).filter(it => it.name === name && it.category === category);
+        const sample = same[0];
+        if (sample && same.every(it => canStackItems(sample, it)) &&
+            canStackItems(sample, { ...gain, gradeDesc: sample.gradeDesc, effect: sample.effect })) {
+          gain.gradeDesc = sample.gradeDesc;
+          gain.effect = sample.effect;
+        }
+      }
+      store.addItem(gain, cmd.settlementStackId ? 'production' : undefined, cmd.settlementChestId ?? cmd.settlementStackId);
       console.log(`[Item] 创建物品: ${name} x${item['5'] ?? 1}`);
       break;
     }
