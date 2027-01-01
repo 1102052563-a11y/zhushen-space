@@ -25,8 +25,10 @@ function createTwintail(port,story,saveSoon) {
     });
   }
 
-  function attach(scope){
-    if(!scope.name.endsWith('--'+id))return;
+  function attach(scope,source){
+    // TavernHelper assigns a new ID when importing a script into its library.
+    if(!scope.name.endsWith('--'+id)&&
+      !(source.includes('__twintailPlugin__')&&source.includes('twintail-console-panel')&&source.includes('openPanel')))return;
     const localFetch=(input,init)=>{
       const url=input?.url||String(input);
       if(url.startsWith('https://')&&(init?.method||input?.method||'GET')==='GET'){
@@ -43,8 +45,8 @@ function createTwintail(port,story,saveSoon) {
       configurable:true,get:()=>instance,
       set(value){
         instance=value;
-        if(running===scope&&value){
-          port.postMessage({type:'twintail',active:true});
+        if(running===scope){
+          port.postMessage({type:'twintail',active:typeof value?.openPanel==='function'});
           saveSoon();
         }
       },
@@ -57,32 +59,10 @@ function createTwintail(port,story,saveSoon) {
     };
   }
 
-  async function open(bundled){
-    const helper=window.TavernHelper;
-    let found=false;
-    for(const type of ['global','preset','character']){
-      const trees=helper.getScriptTrees({type});
-      const folder=trees.find(t=>t.type==='folder'&&t.scripts.some(s=>s.id===id));
-      const script=(folder?.scripts||trees).find(s=>s.type==='script'&&s.id===id);
-      if(!script)continue;
-      if(folder&&!folder.enabled)throw Error('请先在酒馆助手中启用双马尾插件所在的脚本文件夹。');
-      if(!script.enabled){
-        script.enabled=true;
-        helper.replaceScriptTrees(trees,{type});
-      }
-      found=true;
-      break;
-    }
-    if(!found){
-      if(!bundled)return false;
-      if(bundled.type!=='script'||bundled.id!==id||!bundled.content)throw Error('双马尾脚本包无效。');
-      helper.updateScriptTreesWith(trees=>[...trees,bundled],{type:'global'});
-    }
-    for(let n=0;!api()&&n<100;n++)await new Promise(resolve=>setTimeout(resolve,40));
-    if(!api())throw Error('双马尾插件未启动，请检查酒馆助手的全局脚本开关和内嵌模式。');
+  async function open(){
     await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(typeof api()?.openPanel!=='function')throw Error('双马尾脚本已停用，请在酒馆助手中启用。');
     api().openPanel();
-    return true;
   }
   return {attach,open,close:()=>api()?.closePanel?.(),storyFetch:()=>api()?running.fetch.bind(running):undefined};
 }

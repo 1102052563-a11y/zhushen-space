@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core';
 import { existsSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
-const [scriptFile, rulesFile] = process.argv.slice(2);
+const [scriptFile, rulesFile, twintailFile] = process.argv.slice(2);
 if(!scriptFile||!rulesFile)throw Error('请指定本机脚本和配套正则两个 JSON 文件');
 const orig=JSON.parse(readFileSync(scriptFile,'utf8').replace(/^\uFEFF/,''));
 const rules=JSON.parse(readFileSync(rulesFile,'utf8').replace(/^\uFEFF/,''));
@@ -142,13 +142,20 @@ try {
   app='Metheus';
   await page.evaluate(()=>m.showMetheus());
   await frame().locator('#ld-ui-panel').waitFor({state:'visible'});
-  await page.evaluate(()=>host.showTwintail());
-  await frame().locator('#twintail-console-panel').waitFor({state:'visible'});
+  await assert.rejects(page.evaluate(()=>host.showTwintail()),/导入并启用/);
+  if(twintailFile){
+    const script=JSON.parse(readFileSync(twintailFile,'utf8').replace(/^\uFEFF/,''));
+    await frame().evaluate(script=>TavernHelper.updateScriptTreesWith(
+      trees=>[...trees,{...script,enabled:true}],{type:'global'}),script);
+    await page.waitForFunction(()=>!!host.pluginStoryPort());
+    await page.evaluate(()=>host.showTwintail());
+    await frame().locator('#twintail-console-panel').waitFor({state:'visible'});
+  }
   await page.evaluate(()=>m.showMetheus());
   await frame().locator('#ld-ui-panel').waitFor({state:'visible'});
-  assert.equal(await frame().evaluate(()=>TavernHelper.getScriptTrees({type:'global'}).length),2);
+  assert.equal(await frame().evaluate(()=>TavernHelper.getScriptTrees({type:'global'}).length),twintailFile?2:1);
   await page.evaluate(()=>host.setPluginEnabled('JS-Slash-Runner',false));
   await assert.rejects(page.evaluate(()=>m.generateMetheusImage('off')),/启用/);
   assert.deepEqual(errors,[]);
-  console.log('OK: errors, cancellation, gallery persistence, reopen, twin coexistence, disable');
+  console.log('OK: errors, cancellation, gallery persistence, reopen, disable',twintailFile?'and twin coexistence':'without twin');
 }finally{await browser?.close(); await server.close()}

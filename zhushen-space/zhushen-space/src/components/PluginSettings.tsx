@@ -7,7 +7,7 @@ import MetheusControls from './MetheusControls';
 import './PluginSettings.css';
 
 const builtins = new Map([
-  ['JS-Slash-Runner', { name: '酒馆助手', detail: '运行本地脚本，读取游戏消息和变量。' }],
+  ['JS-Slash-Runner', { name: '酒馆助手', detail: '启用后，在「插件界面 → 脚本 → 导入」中添加外部脚本，再手动开启脚本开关。' }],
   ['ST-Prompt-Template', { name: '提示词模板', detail: '用 EJS 处理提示词中的变量、条件和循环。' }],
 ]);
 
@@ -38,15 +38,14 @@ function PluginRow({ plugin, desktop }: { plugin: PluginInfo; desktop: boolean }
         <i aria-hidden="true"/>
       </button>
     </div>
-    {(desktop || enabled || id === 'JS-Slash-Runner') && <div className="plugin-buttons">
-      {id === 'JS-Slash-Runner' && <button type="button" className="plugin-action primary"
-        disabled={!!busy || loading} onClick={() => void runPluginAction({ type: 'twintail', id })}>
-        {pending === 'twintail' ? '正在打开…' : enabled ? '双马尾插件' : '启用并打开双马尾插件'}
-        <Icon name="arrow" size={15}/>
-      </button>}
+    {(desktop || enabled) && <div className="plugin-buttons">
       {enabled && <>
         <button type="button" className="plugin-action primary" disabled={!!busy || loading || state === 'error'}
           onClick={() => void runPluginAction({ type: 'show', id })}>插件界面<Icon name="arrow" size={15}/></button>
+        {running && plugin.twintailActive && <button type="button" className="plugin-action"
+          disabled={!!busy} onClick={() => void runPluginAction({ type: 'twintail', id })}>
+          {pending === 'twintail' ? '正在打开…' : '打开双马尾（外部脚本）'}<Icon name="arrow" size={15}/>
+        </button>}
         <button type="button" className="plugin-action" disabled={!!busy || loading}
           onClick={() => void runPluginAction({ type: 'reload', id })}>重新加载</button>
       </>}
@@ -65,9 +64,6 @@ function PluginRow({ plugin, desktop }: { plugin: PluginInfo; desktop: boolean }
         </span>
       </>}
     </div>}
-    {id === 'JS-Slash-Runner' && <div className="plugin-copy"><p>
-      首次打开自动导入双马尾插件 v5.6.53。以后在插件的「设置 → 版本更新」输入频道标注的口令，点「验证并更新」。
-    </p></div>}
     {error && <p className="plugin-message" role="alert">{error}</p>}
     {id === 'JS-Slash-Runner' && <MetheusControls enabled={enabled} loading={loading}/>}
   </li>;

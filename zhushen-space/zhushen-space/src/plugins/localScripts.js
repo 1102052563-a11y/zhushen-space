@@ -29,7 +29,7 @@ function installLocalScripts(notice,twintail,metheus) {
       scope.setTimeout=(...args)=>{const id=setTimeout(...args);timers.add(id);return id};
       Object.defineProperty(scope,'EjsTemplate',{enumerable:true,get:()=>window.EjsTemplate});
       const image=metheus.attach(scope);
-      const detach=image?.detach ?? twintail.attach(scope);
+      const detach=image?.detach ?? twintail.attach(scope,source);
       this.cleanup=()=>{
         scope.dispatchEvent(new Event('pagehide'));
         detach?.();

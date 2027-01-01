@@ -1,4 +1,4 @@
-// Exercise the real bundled scripts with disposable browser storage and no external traffic.
+// Run with a local TavernHelper script JSON. No external traffic or real user storage.
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 import {existsSync,readFileSync} from 'node:fs';
@@ -6,13 +6,17 @@ import {randomBytes,createHash,createHmac,createCipheriv,pbkdf2Sync} from 'node:
 import {gzipSync} from 'node:zlib';
 import assert from 'node:assert/strict';
 
-// An in-memory test release. The bundled file and the real channel stay untouched.
+const scriptFile=process.argv[2];
+if(!scriptFile)throw Error('请指定外部双马尾脚本 JSON 的路径。');
+const original=JSON.parse(readFileSync(scriptFile,'utf8').replace(/^\uFEFF/,''));
+const version=original.name.match(/v(\d+\.\d+\.\d+)$/)?.[1];
+if(!version)throw Error('没有找到脚本版本。');
+// Simulate a newer local release without changing the supplied script.
 const password=randomBytes(16).toString('hex');
-const fixtureVersion='5.6.54';
+const fixtureVersion=version.replace(/\d+$/,n=>String(Number(n)+1));
 function testPackage(){
-  const script=JSON.parse(readFileSync('src/plugins/twintail-v5.6.53.json','utf8'));
-  script.name=script.name.replace('5.6.53',fixtureVersion);
-  script.content=script.content.replace('5.6.53',fixtureVersion).replace('5.6.53',fixtureVersion);
+  const script={...original,name:original.name.replace(version,fixtureVersion),
+    content:original.content.replace(version,fixtureVersion).replace(version,fixtureVersion)};
   const header=Buffer.concat([Buffer.from('TTU1'),Buffer.alloc(5),randomBytes(32)]);
   header[4]=1;
   header.writeUInt32BE(100000,5);
@@ -62,14 +66,49 @@ try {
       messages:[{id:1,role:'user',content:'你好'},{id:2,role:'assistant',content:'主神空间'}],
       model:'gemini-4a',characters:[],worldBooks:[],variables:{level:7}};
     host.syncPluginGame(snap);
-    await host.showTwintail();
   });
-  const check=async(version='5.6.53')=> {
+  const inactive=async()=>{
+    await assert.rejects(page.evaluate(()=>host.showTwintail()),/导入并启用/);
+    assert.equal(await page.evaluate(()=>!!host.pluginStoryPort()),false);
+    assert.equal(await page.evaluate(async()=>(await host.listPlugins()).some(p=>p.twintailActive)),false);
+  };
+  await inactive();
+  assert.equal(await page.evaluate(()=>host.hasEnabledPlugins()),false);
+  await page.evaluate(async()=>{
+    await host.setPluginEnabled('JS-Slash-Runner',true);
+    await host.showPlugin('JS-Slash-Runner');
+  });
+  await inactive();
+  assert.equal(await frame().evaluate(()=>TavernHelper.getScriptTrees({type:'global'}).length),0);
+  assert.deepEqual(requests,[]);
+  await frame().getByText('脚本',{exact:true}).first().click();
+  await frame().getByText('导入',{exact:true}).click();
+  await frame().getByText('全局脚本库',{exact:true}).click();
+  const chooser=page.waitForEvent('filechooser');
+  await frame().getByText('确认',{exact:true}).click();
+  await (await chooser).setFiles(scriptFile);
+  const toggle=frame().locator('.fa-toggle-off').first();
+  await toggle.waitFor();
+  const imported=await frame().evaluate(()=>{
+    const [s]=TavernHelper.getScriptTrees({type:'global'});
+    return {id:s.id,enabled:s.enabled};
+  });
+  assert.notEqual(imported.id,original.id);
+  assert.equal(imported.enabled,false);
+  await inactive();
+  await toggle.click();
+  const open=async()=>{
+    await page.waitForFunction(()=>!!host.pluginStoryPort());
+    assert.equal(await page.evaluate(async()=>(await host.listPlugins()).some(p=>p.twintailActive)),true);
+    await page.evaluate(()=>host.showTwintail());
+  };
+  const check=async(expected=version)=> {
     await frame().locator('#twintail-console-panel').waitFor({state:'visible'});
     const names=await frame().evaluate(()=>TavernHelper.getScriptTrees({type:'global'}).map(t=>t.name));
     console.log('Global scripts',names);
-    assert.deepEqual(names,['双马尾插件 v'+version]);
+    assert.deepEqual(names,['双马尾插件 v'+expected]);
   };
+  await open();
   await check();
   if(process.env.TT_OUT)await page.screenshot({path:process.env.TT_OUT+'/panel.png'});
   await page.waitForFunction(()=>window.host.pluginStoryPort());
@@ -96,8 +135,21 @@ try {
   }
   await page.evaluate(()=>host.showTwintail());
   await check();
+  await page.evaluate(()=>host.showPlugin('JS-Slash-Runner'));
+  await frame().locator('.fa-toggle-on').first().click();
+  await page.waitForFunction(()=>!host.pluginStoryPort());
+  await inactive();
   await page.evaluate(()=>host.reloadPlugin('JS-Slash-Runner'));
-  await page.evaluate(()=>host.showTwintail());
+  await inactive();
+  assert.equal(await frame().evaluate(()=>TavernHelper.getScriptTrees({type:'global'})[0].enabled),false);
+  console.log('Passed: disabled script stays disabled.');
+  await page.evaluate(()=>host.showPlugin('JS-Slash-Runner'));
+  await frame().getByText('脚本',{exact:true}).first().click();
+  await frame().locator('.fa-toggle-off').first().click();
+  await open();
+  await check();
+  await page.evaluate(()=>host.reloadPlugin('JS-Slash-Runner'));
+  await open();
   await check();
   await frame().locator('[data-tab="entry"]').click();
   await page.waitForTimeout(400);
@@ -124,11 +176,14 @@ try {
   await apply.click();
   await frame().waitForFunction(v=>TavernHelper.getScriptTrees({type:'global'})[0]?.name.endsWith(v),fixtureVersion);
   await page.evaluate(()=>host.flushPluginSettings());
+  const savedSnap=await page.evaluate(()=>snap);
   await page.reload();
-  await page.evaluate(async()=>{
+  await page.evaluate(async snap=>{
     window.host=await import('/src/plugins/host.ts');
-    await host.showTwintail();
-  });
+    host.syncPluginGame(snap);
+    await host.showPlugin('JS-Slash-Runner');
+  },savedSnap);
+  await open();
   await check(fixtureVersion);
   assert.equal(await frame().evaluate(()=>TavernHelper.getScriptTrees({type:'global'})[0].data.keep),'preserved');
   assert.ok(requests.filter(r=>r.endsWith('.enc')).length===2);
