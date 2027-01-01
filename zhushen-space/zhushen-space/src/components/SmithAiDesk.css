@@ -1,0 +1,50 @@
+.smith-ai {
+  --ink:rgb(var(--c-ink));--stamp:rgb(var(--c-gold));--line:var(--pc-line,rgb(var(--c-edge)));
+  --dull:var(--pc-muted,rgb(var(--c-dim)));--tint:color-mix(in srgb,var(--stamp) 8%,transparent);
+  display:grid;gap:13px;min-width:0;grid-template-columns:minmax(0,1fr);font-size:14px;
+  color:var(--ink);line-height:1.65;overflow-wrap:anywhere;container-type:inline-size;
+}
+.smith-ai :is(button,select,textarea,input:not([type=checkbox])) {
+  min-width:0;max-width:100%;border-radius:7px;padding:7px 10px;line-height:1.6;
+  border:1px solid var(--line);background:rgb(var(--c-void));color:inherit;font:inherit;min-height:38px;
+}
+.smith-ai :is(button,select,summary,input[type=checkbox]) {cursor:pointer}
+.smith-ai :disabled {opacity:.55;cursor:not-allowed}
+.smith-ai :is(button,input,select,textarea,summary):focus-visible {outline:2px solid var(--stamp);outline-offset:2px}
+.smith-ai input[type=checkbox] {width:16px;height:16px;min-height:16px;accent-color:var(--stamp)}
+.smith-ai button:hover:not(:disabled),.smith-ai button[aria-pressed=true],.smith-ai .sa-yes {
+  border-color:var(--stamp);background:var(--tint);color:var(--stamp)
+}
+.smith-ai :is(p,small) {font-size:13px;color:var(--dull);margin:0}
+.smith-ai textarea {width:100%;resize:vertical}
+.smith-ai :is(.sa-tabs,.sa-row,.sa-options,.sa-material label,.sa-options label) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0
+}
+.smith-ai .sa-row {justify-content:space-between}
+.smith-ai .sa-row small {flex:1 1 150px}
+.smith-ai .sa-tabs button {flex:1 1 auto}
+.smith-ai .sa-settings {border:1px solid var(--line);padding:9px 13px;border-radius:9px}
+.smith-ai .sa-settings summary {display:list-item;color:var(--stamp);font-size:13px}
+.smith-ai .sa-settings[open] summary {margin-bottom:10px;border-bottom:1px solid var(--line);padding-bottom:9px}
+.smith-ai :where(.sa-fields label,.sa-form,.sa-fields,.sa-block,.sa-effect,.sa-material) {
+  display:grid;min-width:0;gap:7px;grid-template-columns:minmax(0,1fr)
+}
+.smith-ai .sa-fields {grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
+.smith-ai .sa-effect {border-left:3px solid var(--stamp);padding:9px 13px;gap:3px;background:var(--tint)}
+.smith-ai .sa-form {border:1px solid var(--line);padding:12px 14px;gap:12px;border-radius:10px;margin:0}
+.smith-ai :is(strong,legend,[role=status]) {color:var(--stamp)}
+.smith-ai legend {padding:0 7px}
+.smith-ai [role=status]:empty {display:none}
+.smith-ai .sa-material {grid-template-columns:minmax(0,1fr) 74px auto;align-items:center}
+.smith-ai .sa-material label {flex-wrap:nowrap;white-space:nowrap}
+.smith-ai .sa-material input {width:100%}
+.smith-ai .sa-options>div {flex:1 1 215px;display:flex;align-items:center;gap:8px}
+.smith-ai .sa-options label {flex:none;gap:5px}
+.smith-ai .sa-options button {flex:1;text-align:left}
+@container (max-width:360px){
+  .smith-ai .sa-form {padding:9px}
+  .smith-ai .sa-material {grid-template-columns:minmax(0,1fr) 56px auto;gap:4px;}
+  .smith-ai .sa-material :is(input,button) {padding-inline:6px}
+  .smith-ai .sa-material label {gap:4px;font-size:12px}
+  .smith-ai .sa-row button {flex:1 1 auto}
+}

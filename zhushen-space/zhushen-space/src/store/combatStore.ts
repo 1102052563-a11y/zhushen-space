@@ -58,6 +58,8 @@ export interface BossPhaseDef {
 
 /* 参战者静态统计块：建战时算一次并锚定（存档/读档据此复原，避免六维漂移影响进行中的战斗） */
 export interface CombatStatBlock {
+  smithKit?: import('../systems/smithCombat').SmithFight['pieces'];
+  smithTags?: string[];
   /** 开战输入只在组装时使用。战中状态另存参战者，旧战斗与来宾无需职业档案。 */
   miefaInput?: import('../systems/miefa').MiefaCombatInput;
   molianInput?: import('../systems/molianCombat').MolianCombatInput;
@@ -90,6 +92,8 @@ export interface CombatStatBlock {
 
 /* 参战者动态运行态 */
 export interface Combatant {
+  smith?: import('../systems/smithCombat').SmithFight;
+  smithChill?: string;
   miefa?: import('../systems/miefaCombat').MiefaFight;
   molian?: import('../systems/molianCombat').MolianFight;
   molianHealBlock?: number; // 等待下一次实际回复时才消耗

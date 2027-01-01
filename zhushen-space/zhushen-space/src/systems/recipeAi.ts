@@ -111,6 +111,9 @@ function availableStock() {
   return stock
 }
 
+// 锻造师的蓝图桌与普通配方簿共用材料授权边界、保护名和工坊的成品名规范。
+export { availableStock as recipeAiStock, reservedNames as recipeReservedNames, stem as recipeNameStem }
+
 type Part = {name: string; qty: number}
 type Candidate = {name: string; materials: Part[]; effect: string; desc: string}
 

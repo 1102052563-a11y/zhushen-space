@@ -18,6 +18,9 @@ import { useGame } from '../store/gameStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useCharacters } from '../store/characterStore';
 import { tiersForPieces } from '../systems/equipSets';
+import { SmithDesk } from './SmithDesk';
+import { smithActive } from '../systems/smith';
+import { smithPlanFor } from '../systems/smithCraft';
 import CraftRecipeBook from './CraftRecipeBook';
 import './CraftPanel.css';
 
@@ -130,6 +133,9 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const issue = learnedIssue(session, items);
 
   const [showAll, setShowAll] = useState(false);
+  const [smith, setSmith] = useState(false);
+  useSubProfTree(s => s.progress.B1?.smith);
+  const smithPlan = smithPlanFor(session);
   const [showBook, setShowBook] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState('');
@@ -208,6 +214,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
 
   const generating = busy || session.phase === 'generating';
   const preview = session.phase === 'preview' && !!session.pending;
+  if (smith && smithActive()) return <SmithDesk fromWorkshop back={() => setSmith(false)} close={onClose} />;
   const errored = session.phase === 'error';
   const blocked = quote?.issue || issue || (!validation.ok ? validation.why : coin < costPreview
     ? `还缺 ${(costPreview - coin).toLocaleString()} 乐园币` : '');
@@ -219,6 +226,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
         <div data-sheet-head="" className="px-4 py-3 border-b border-edge bg-panel flex flex-wrap gap-2 items-center justify-between">
           <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="craft" /> 合成工坊</h2>
           <div className="flex items-center gap-3 ml-auto text-[12px]">
+            {smithActive() && session.phase === 'idle' && <button className="craft-book-button" onClick={() => setSmith(true)}>锻造师工坊</button>}
             <span className="text-amber-300/80">乐园币 {coin.toLocaleString()}</span>
             {session.phase === 'idle' && <button className="craft-book-button" aria-pressed={showBook}
               onClick={() => setShowBook(v => !v)}>{showBook ? '返回投料' : '配方簿'}</button>}
@@ -227,6 +235,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
         </div>
 
         {/* 门类 tab */}
+        {smithPlan && !showBook && <p className="text-xs px-4 py-2 text-amber-200">本地标准件 · {smithPlan.plan.category} · {smithPlan.tech.description}　仅合格品落印。</p>}
         {!showBook && modes.length > 0 && <div ref={strip} className="forge-strip border-b border-edge bg-panel/50 shrink-0">
           {modes.map((m) => (
             <button key={m.id} aria-pressed={m.id === session.modeId} disabled={generating || preview || errored || m.id === session.modeId}
@@ -441,7 +450,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
               <button onClick={doConfirm} disabled={busy}
                 className="flex-1 py-2 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-emerald-300 font-semibold text-[13px] hover:bg-emerald-500/20 disabled:opacity-40 transition-colors">{mode.id === 'tame' ? '✅ 收服宠物' : mode.id === 'suit' ? '✅ 确认铸成套装' : '✅ 确认入库'}</button>
             )}
-            {(!session.alchemyQuote || errored) && <button onClick={() => doGenerate(true)} disabled={busy}
+            {((!session.alchemyQuote && !smithPlan) || errored) && <button onClick={() => doGenerate(true)} disabled={busy}
               className="flex-1 py-2 rounded-lg border border-god/40 text-god/90 text-[13px] hover:bg-god/10 disabled:opacity-40 transition-colors">🔄 重新生成</button>}
             <button onClick={() => useCraft.getState().backToStaging()} disabled={busy}
               className="flex-1 py-2 rounded-lg border border-edge text-dim hover:text-slate-200 text-[13px] disabled:opacity-40 transition-colors">↩ 撤销</button>

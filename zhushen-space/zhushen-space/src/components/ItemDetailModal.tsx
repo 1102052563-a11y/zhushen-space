@@ -5,6 +5,9 @@ import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { canDiscard, discardInventoryItem } from '../systems/inventoryActions';
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import './ForgeKit.css';
+import { SmithDesk } from './SmithDesk';
+import { smithDescription } from '../systems/smithCatalog';
+import { smithActive } from '../systems/smith';
 import { useState, useRef } from 'react';
 import { useItems, ITEM_CATEGORIES, ITEM_GRADES, equipmentGradeNumber, gradeColorClass, gradeNameClass, socketsOf, splitAffixEntries, isResourcePseudoItem, asText, type InventoryItem, type ItemCategory } from '../store/itemStore';
 import { isEquippableCategory } from '../systems/equipSlots';   // 可装备分类单一来源（与槽位定义同源）
@@ -97,6 +100,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
     onClose();
   };
 
+  const [smithOpen,setSmithOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({
     name: item.name, gradeDesc: item.gradeDesc,
@@ -130,6 +134,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
     setEditing(false);
   };
 
+  if (smithOpen && smithActive()) return <SmithDesk fromWorkshop initialItemId={item.id} back={onClose} close={onClose} />;
   return (
     <div data-sheet-veil=""
       className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
@@ -185,6 +190,14 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
           <ItemImageBlock item={item} onUpdate={(patch) => updateItem(item.id, patch)} />
 
           {item.forgeName && <div className="text-xs text-dim break-words">{item.forgeName.locked ? "真名已锁定" : "器名履历"} · 初名「{item.forgeName.original}」{item.forgeName.aliases?.filter(n=>n!==item.forgeName!.original).map(n=><span key={n}> · 曾用名「{n}」</span>)}</div>}
+          {item.smith && <section className="rounded-lg border border-amber-600/40 p-3 text-xs leading-relaxed text-amber-100">
+            <b>匠印 · {item.smith.maker}　修订 {item.smith.revision}</b>
+            <p>{smithDescription(item.smith.effect)}</p>
+            {item.smith.care && <p>护理 · {item.smith.care.kind}</p>}
+            {item.smith.scar && <p>原伤 · {item.smith.scar.name}，需要 {item.smith.scar.material}</p>}
+            <details><summary>制作与改修记录</summary>{item.smith.history.map((line,i)=><p key={i}>{line}</p>)}</details>
+          </section>}
+          {smithActive() && ['武器','防具','饰品'].includes(item.category) && <button className="text-xs text-amber-300" onClick={()=>setSmithOpen(true)}>验损 · 送锻造师工坊 →</button>}
           <ItemStats item={item} owned={item} editor={editing ?
             <input value={draft.subType} onChange={e=>setDraft(d=>({...d, subType:e.target.value}))} aria-label="类型（细分）"
               placeholder="如 长刀 / 戒指 / 护符" className="w-full bg-void border border-god/40 rounded px-2 py-1 text-sm" />

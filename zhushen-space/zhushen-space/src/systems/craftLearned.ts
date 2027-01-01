@@ -30,7 +30,7 @@ export function ownedRecipe(profession: string, id: string) {
 
 export function productOf(recipe: Recipe) {
   // 原典产物名由校验过的图纸决定，不信任可编辑的效果前缀。
-  if (recipe.alchemyId) return recipe.name;
+  if (recipe.alchemyId || recipe.smithId) return recipe.name;
   const output = String(recipe.output || '').trim();
   const prefix = output.match(/^([^，。；：:\n]{1,40})[：:]/)?.[1]?.trim();
   if (prefix && !/^(?:产出|效果|产物|成品|用途|品质|作用|获得|制成品)$/.test(prefix)) return prefix;

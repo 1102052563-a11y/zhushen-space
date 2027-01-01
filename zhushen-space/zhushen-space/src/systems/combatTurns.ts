@@ -8,6 +8,7 @@ import { MIEFA_PREFIX, miefaMoves } from './miefaCombatActions';
 import { specialAction } from './combatSpecial';
 import { useItems } from '../store/itemStore';
 import { alchemyCommand, alchemyPlan } from './alchemyCombat';
+import { SMITH_SKILL, smithAction, smithPrompt } from './smithCombat';
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import { captureBackground } from './backgroundTasks';
@@ -38,6 +39,13 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   let isStatusCast=false;
   const actor=state.participants[actorId];
   const automatic=!!useCombat.getState().config.autoBattle;
+  if(smithPrompt(state))return;
+  const smith=kind==='skill' && !!skillId?.startsWith(SMITH_SKILL);
+  if(smith){
+    const choice=smithAction(state,actor,skillId!,targetIds);
+    if(!choice||automatic)return;
+    isStatusCast=!choice.attack;
+  }
   const d=actor?.miefa?.daomo;
   const item=kind==='item'&&itemId&&actorId==='B1'?useItems.getState().items.find(it=>it.id===itemId):undefined;
   const alchemical=kind==='item'&&!!itemId&&(alchemyCommand(itemId)||!!item?.alchemy);
@@ -93,9 +101,10 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
     const weapon = equipment?.find(item => item.equipped && item.category === '武器')?.name;
     const skillName = skillId?.startsWith(MIEFA_PREFIX) && actor?.miefa ? skillId.slice(MIEFA_PREFIX.length)
       : skillId?.startsWith(MOLIAN_PREFIX) && actor?.molian ? skillId.slice(MOLIAN_PREFIX.length)
+      : smith ? skillId!.slice(SMITH_SKILL.length)
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
-    const narration = alchemical || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
+    const narration = alchemical || smith || !!actor.smith?.yieldAttack || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')
       : describeCombatAction(state, st, actorId, { kind, targetIds, weapon, skillName }, out.logLines);
     const won = checkEnd(st);
@@ -263,6 +272,10 @@ export function useCombatTurns(ctx: Context) {
     if (raidRoundTick()) return;    // 组队讨伐：每回合机制（燃域群伤/点名重击），本轮让位给重渲染
     const victor = checkEnd(b);
     if (victor) { void finishBattle(victor); return; }
+    if(smithPrompt(b)){
+      if(C.config.autoBattle)C.setConfig({autoBattle:false});
+      return;
+    }
     const cur = currentActorId(b);
     if (!cur) return;
     const curSide = b.participants[cur]?.side ?? 'enemy';

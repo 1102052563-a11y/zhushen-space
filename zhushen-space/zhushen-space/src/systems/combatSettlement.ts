@@ -23,6 +23,9 @@ import type { RaidProgress, RaidEncounter } from './raidCombat';
 type Ref<T> = { current: T };
 import { alchemyReport } from './alchemyCombat';
 import { recordAlchemyBattle } from './alchemy';
+import { smithBattleFacts } from './smithCombat';
+import { recordSmithBattle } from './smith';
+import { useItems } from '../store/itemStore';
 
 export interface CombatSettlement {
   raidRef: Ref<RaidProgress | null>;
@@ -110,10 +113,13 @@ function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlem
     r.sourceLost&&'失去本源 '+r.sourceLost,r.refusal&&'罪目拒主',r.retreated&&'已撤离',
     '以上战果已结算，不得追加扣费或重复授予技能、经验、掉落',
   ].filter(Boolean).join(' · ')).join('\n');
+  const facts=smithBattleFacts(state,useItems.getState().items);
+  const smith=facts.length?'【锻造工艺实录】'+facts.slice(-8).map(f=>f.effect+' · '+f.detail).join('，')+
+    '。仅为实际战果，不能重复结算或代替工坊交付。':'';
   const settledNote = `（系统：${exit}本场战斗的 HP/EP 已结算并写入面板，不要重复扣除战斗伤害或消耗。如果玩家另行要求战后治疗，才单独结算实际治疗及费用。若恢复数值，请在“状态与收益”写明主角战后恢复的 HP、EP 点数和前后值，并按本轮变量规则同步。仅包扎时说明未回血。）`;
   function update() {
     if (!live() || turn !== ctx.currentTurn() || useComposer.getState() !== owned) return;
-    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, scythe, note].filter(Boolean).join('\n\n'));
+    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, scythe, smith, note].filter(Boolean).join('\n\n'));
     owned = useComposer.getState();
   }
   update();
@@ -156,6 +162,8 @@ export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
     applyCombatVitals(vitals);
     const alchemyNotes=alchemyReport(C.battle);
     if(alchemyNotes.length)recordAlchemyBattle(alchemyNotes);
+    const smithFacts=smithBattleFacts(C.battle,useItems.getState().items);
+    if(smithFacts.length)recordSmithBattle('B1',C.battle.battleId,smithFacts);
     for (const report of miefaReports(C.battle,victor)) finishMiefaBattle(report);
     for (const report of molianReports(C.battle,victor)) applyMolianBattle(report);
     // NPC 档案平时合并写入。让这批 HP/EP 在战斗结束标记之前落盘，失败时一并补偿。

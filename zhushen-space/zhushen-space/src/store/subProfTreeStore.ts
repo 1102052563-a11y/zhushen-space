@@ -25,6 +25,7 @@ import { registerTreePool } from '../systems/treePool';
 
 export interface SubProfTreeProgress extends TreeAccount {
   alchemy?: import('../systems/alchemyTypes').AlchemyState;
+  smith?: import('../systems/smithCatalog').SmithState;
   activeTreeId?: string;
   legacyMastery?: Record<string, number>;
   ranks: Record<string, number>;   // 节点 id → 当前点数(0..maxRank)

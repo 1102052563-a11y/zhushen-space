@@ -58,6 +58,11 @@ import { blockedMolianSkill, makeMolianFight, MOLIAN_PREFIX, molianMoves, molian
 import { borrowMolianTrial, molianCombatSnapshot } from './molianRuntime';
 import { castMolian, afterMolianAction, beginMolianAction, cleanseMolian, interceptMolian } from './molianCombatActions';
 import { beforeMolianHit, afterMolianHit, defendMolian } from './molianCombatHits';
+import {
+  SMITH_SKILL, smithAction, smithKit, smithStart, smithTags, castSmith, smithAfterHit, smithAbsorb,
+  smithStrike, smithPierce, smithPierced, smithMitigate, smithDefend, smithRiposte, smithCanWard, smithWard,
+  smithReflect, smithBeginTurn, smithEndTurn, smithLayerTotal, smithStopPush,
+} from './smithCombat';
 export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
@@ -261,6 +266,8 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       ...(override.lifeCores && { lifeCores: override.lifeCores }),
       ...(override.soulStrength != null && { soulStrength: override.soulStrength }),
       ...(override.molianTags && {molianTags:override.molianTags}),
+      ...smithTags(kit),
+      ...(override.smithTags && {smithTags:override.smithTags}),
     };
   }
   if (id === 'B1') {
@@ -281,6 +288,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
       maxHp, maxEp, initHp: effectiveResource(g.hp, g.maxHp, maxHp), initEp: effectiveResource(g.mp, g.maxMp, maxEp),
       // 被动 = 技能/天赋 + 装备&镶嵌宝石的高阶战斗属性(暴击/暴伤/破甲/减伤) + 宝石套装被动（后二者此前从不生效，是"宝石效果不生效"根因）+ 装备套装被动 + 幸运暴击
+      ...smithKit(equippedFull), ...smithTags(b1kit),
       passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(b1kit), equipmentPassive(equippedFull)), setPassive(equippedFull)), attrs.luck),
       triggers: aggregateTriggers([...b1kit, ...equippedFull.filter(it => it.numeric?.mvu)]), ...specialKit(b1kit,equippedFull),
     };
@@ -299,6 +307,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
     patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
     maxHp, maxEp,
     initHp: effectiveResource(npc?.hp, npc?.maxHp, maxHp), initEp: effectiveResource(npc?.mp, npc?.maxMp, maxEp),
+    ...smithKit(equippedFull), ...smithTags([...npcKit,{name:npc?.profession}]),
     passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(npcKit), equipmentPassive(equippedFull as any)), setPassive(equippedFull as any)), attrs.luck),
     triggers: aggregateTriggers([...npcKit, ...equippedFull.filter(it => it.numeric?.mvu)]), ...specialKit(npcKit,equippedFull),
   };
@@ -351,6 +360,7 @@ export function assembleBattle(
     participants[id] = {
       id, side: b.side, initiative: rollInitiative(b, agiInitMult, seeded(`${battleId}|init|${id}`)),   // 先攻种子化：同局同 id 可复现
       curHp: b.initHp ?? b.maxHp, curEp: b.initEp ?? b.maxEp, curShield: 0, maxShield: 0,
+      ...(!b.isTransient && !id.startsWith('MP_') ? smithStart(b,id) : {}),
       status: [], cooldowns: {},
       ...(ctx.rules ? {poise: 100, maxPoise: 100} : {}),
       ...(id==='B1' && !b.isTransient && !b.miefaInput && b.molianInput?.eligible && b.molianInput.nodes.includes('A0') &&
@@ -608,7 +618,7 @@ function reducedDamage(c: Combatant, amount: number): number {
 }
 
 /* 对参战者扣 HP 或讨伐护甲，遵守锁血(完全不掉)/不死(保底1)。返回实扣值 + 说明文案 */
-function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false): { lost: number; note: string } {
+function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false,direct=false): { lost: number; note: string } {
   let division='';
   if (!execution) dmg = reducedDamage(c, dmg);
   if (!execution && dmg>0 && state.alchemy?.guard===c.id && !statusFlags(c).hpLock && !c.ruleMarks?.some(r=>r.kind==='lock')) {
@@ -618,7 +628,7 @@ function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string,
     state.alchemy.notes.push('凛冬牛头人分担 '+share+' 点伤害');
   }
   if(state.rules && c.raidArmorDamage===undefined) {
-    const hit=specialDamage(state,c,dmg,sourceId,execution);
+    const hit=specialDamage(state,c,dmg,sourceId,execution,direct);
     return division?{...hit,note:division+hit.note}:hit;
   }
   if (dmg <= 0) return { lost: 0, note: '' };
@@ -631,6 +641,10 @@ function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string,
   }
   let newHp = c.curHp - dmg, note = '';
   if (f.undying && newHp < 1) { newHp = 1; note = '（不死·残血不灭）'; }
+  else if(newHp<1 && direct && !execution && smithCanWard(c)){
+    smithWard(c,1-newHp,state.initialState[c.id].maxHp);
+    newHp=1;note='（余烬·免死）';
+  }
   newHp = Math.max(0, newHp);
   const lost = c.curHp - newHp;
   c.curHp = newHp;
@@ -645,12 +659,12 @@ export function hitRecipient(state: BattleState, target: string, attacker: strin
   return p && !p.left && p.curHp > 0 && block && block.side === state.initialState[target]?.side ? guard : target;
 }
 
-function shieldedHit(state: BattleState, target: Combatant, amount: number, source: string, pierce: boolean, priorShield = 0) {
+function shieldedHit(state: BattleState, target: Combatant, amount: number, source: string, pierce: boolean, priorShield = 0, direct = false) {
   // 已过期的盾只参与点名，不与新一轮领域盾相加，也不会在点名后留给下一次攻击。
   const available = Math.max(target.curShield || 0, priorShield);
   const absorbed = pierce ? 0 : Math.min(available, amount);
   if (absorbed > 0) target.curShield = Math.min(target.curShield || 0, available - absorbed);
-  return { absorbed, ...damageHp(state, target, amount - absorbed, source) };
+  return { absorbed, ...damageHp(state, target, amount - absorbed, source, false, direct) };
 }
 
 /** 仅在副本本轮快照内处理。保留点名固定基础伤害，不附加普攻的暴击或额外触发。 */
@@ -901,6 +915,7 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
       logLines:[intent?.reason|| (stale?'该招式已过期。':'独守尚须面对一轮追兵。')],defeated:[],skipped:true};
   const result=resolveAction(opts,intent?.move);
   const actor=result.state.participants[opts.actorId];
+  if(actor)smithEndTurn(actor);
   if(actor&&result.state.alchemy)afterAlchemyAction(result.state,opts.actorId,opts.kind,!!result.skipped,
     alchemyTools(result.state,result.logLines,result.defeated),result.logLines);
   if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
@@ -1000,6 +1015,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     return { state, logLines, actorName, defeated, skipped: true };
   }
 
+  if(actor.smith?.yieldAttack){
+    delete actor.charging;
+    logLines.push(actorName+'以守夜活铠掩护，履行切换代价，本手不进攻。');
+    return {state,logLines,actorName,defeated,skipped:true};
+  }
   const sfxOn = !opts.probe && useCombat.getState().config?.sfxOn !== false;   // 战斗音效开关（默认开）
   const abilities = fetchAbilities(opts.actorId);
   let skill: Skill | undefined;
@@ -1011,6 +1031,20 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   const contact=new Map<string,MiefaStrike>();
   let movePower=0;
   let mlMove:MolianMove|undefined;
+  const forging=opts.kind==='skill' && opts.skillId?.startsWith(SMITH_SKILL);
+  const smithMove=forging?smithAction(state,actor,opts.skillId!,targetIds):undefined;
+  let conversion:string|undefined;
+  if(forging){
+    if(!smithMove||opts.automatic)return {state,logLines:['此刻无法施展该工艺。'],actorName,defeated,skipped:true};
+    conversion=castSmith(state,actor,smithMove,rng,logLines);
+    if(!smithMove.attack){
+      if(actor.defending){
+        smithDefend(state,actor,logLines);fireTriggers('onDefend',actor.id);
+      }
+      return {state,logLines,actorName,defeated};
+    }
+    movePower=1;
+  }
   if(!actor.charging && opts.kind==='skill' && opts.skillId?.startsWith(MOLIAN_PREFIX)){
     const target=state.participants[targetIds[0]];
     mlMove=ml && molianMoves(state,actor,target).find(v=>MOLIAN_PREFIX+v.name===opts.skillId);
@@ -1100,7 +1134,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       fireTriggers('onDefend', opts.actorId);
       return { state, logLines, actorName, defeated };
     }
-    if (opts.kind === 'defend') { actor.defending = true; const ep = Math.min(actorBlock.maxEp - actor.curEp, Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult')))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，${duel ? '至下次行动前直击伤害' : '本回合承受伤害'}减半，回复 ${ep} 点 EP。`); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
+    if (opts.kind === 'defend') { actor.defending = true; const ep = Math.min(actorBlock.maxEp - actor.curEp, Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult')))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，${duel ? '至下次行动前直击伤害' : '本回合承受伤害'}减半，回复 ${ep} 点 EP。`); smithDefend(state,actor,logLines); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
     if(scytheBattle && (opts.kind==='flee'||opts.kind==='protect') && interceptMolian(state,actor,opts.kind,logLines))
       return {state,logLines,actorName,defeated};
     if (opts.kind === 'protect') {
@@ -1108,6 +1142,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       if (!tgt) { logLines.push(`${actorName} 没有可保护的队友。`); return { state, logLines, actorName, defeated, skipped: true }; }
       state.participants[tgt].guardedBy = opts.actorId;
       actor.defending = true;   // 保护者自身也进入防御姿态，替挡时少受伤
+      smithDefend(state,actor,logLines);
       logLines.push(`${actorName} 挺身护住 ${state.initialState[tgt]?.name ?? tgt}，${duel ? '至下次行动前' : '本回合'}替其挡下来袭。`);
       return { state, logLines, actorName, defeated };
     }
@@ -1269,11 +1304,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   const magic = isMagicSkill(skill);
   // 战场词缀（P1 环境入数值）：元素通道倍率（雨压火/沼助毒…）+ 护盾获取倍率——previewAction 有同款镜像，改这里必须同步
   const skillText = skill ? `${skill.name ?? ''}${skill.skillType ?? ''}${skill.damage ?? ''}${skill.effect ?? ''}` : '';
-  const env = bfElementMult(state.battlefieldAffixes, skillText);
-  const elem = skillElement(skillText);   // 技能元素通道（元素反应 P3 用；与词缀同一嗅探）
+  const env = bfElementMult(state.battlefieldAffixes, conversion || skillText);
+  const elem = conversion || skillElement(skillText);   // 技能元素通道（元素反应 P3 用；与词缀同一嗅探）
   const envTag = env.mult !== 1 ? `（${env.by}${env.mult > 1 ? '+' : ''}${Math.round((env.mult - 1) * 100)}%）` : '';
   const bfBlock = bfNum(state.battlefieldAffixes, 'blockMult');
-  const label = (skill ? '「'+skill.name+'」' : mlMove?.name || mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
+  const label = (skill ? '「'+skill.name+'」' : smithMove?.move || mlMove?.name || mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
   if (skill) actor.lastSkillIds = [skill.id, ...(actor.lastSkillIds ?? [])].slice(0, 2);   // 记最近两次施放（敌AI「不连放同技」读取）
   const myEff = effCombatStats(actor, actorBlock);
   const atkTier = magic ? myEff.matk : myEff.patk;
@@ -1540,8 +1575,12 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     const melee=!magic && !/投枪|远程|射击|实射|高压晶枪|弓影接力|回星穿阵|放逐/.test(label+(skill?.skillType||''));
     const art=mf && melee && !contact.has(tid)?miefaAttack(state,actor,tc,skill,logLines):undefined;
     const sharp=!!mf && melee && form(mf)==='绝影刃' && mf.lastPierce!==state.round;
-    const pierce=Math.max(myPassive.pierce??0,e.pierce??0,sharp?.15:mf?.issued==='龙影闪'?.5:mf?.issued==='双层切入·侧翼'?.75:0);
-    const pipe = damagePipeline({
+    const basePierce=Math.max(myPassive.pierce??0,e.pierce??0,sharp?.15:mf?.issued==='龙影闪'?.5:mf?.issued==='双层切入·侧翼'?.75:0);
+    const eligible = e.tag==='deal' && tc.side!==actor.side &&
+      !mlMove?.execute && !/不可拦截|真实伤害|处决|强制阶段|环境伤害/.test(skillText);
+    const heavy=melee && eligible && (smithMove?.move==='斩鳞'||chargeMult>1||/重击|重斩|重劈/.test(skillText));
+    const pierce=smithPierce(state,actor,tc,heavy,basePierce);
+    const input:DamagePipelineIn = {
       duelSource: duel ? actorBlock : undefined,
       base: power*(art?.ratio??1), atkTier, defTier,
       strengthStacks: effStr(actor) / parts, attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
@@ -1549,7 +1588,8 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce,
       targetDefending: tc.defending,
       critChance: myPassive.critChance, critMult: myPassive.critMult, rng: opts.probe ? () => { rng(); return 1; } : rng,
-    });
+    };
+    const pipe=damagePipeline(input);
     let dmg = opts.probe?.critical ? pipe.critDmg : pipe.dmg;
     const stance = duel && !open && !numb(tc) && !(tc.stance==='dodge' && rooted(tc)) ? tc.stance : undefined;
     if (stance && (stance !== 'parry' || !magic)) {
@@ -1572,6 +1612,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         logLines.push(tb.name + ' 招架成功，卸去 ' + pct + '% 的力道。');
       } else dmg = Math.round(dmg * .75);
     }
+    if(pierce>basePierce){
+      const ordinary=damagePipeline({...input,pierce:basePierce,rng:undefined});
+      const critical=opts.probe?.critical || pipe.crit;
+      smithPierced(actor,(critical?pipe.critDmg:pipe.dmg)-(critical?ordinary.critDmg:ordinary.dmg),logLines);
+    }
     if (open) {
       logLines.push(actorName + ' 抓住' + tb.name + '的破绽，直击伤害提高 35%。');
       tc.poise = tc.maxPoise;
@@ -1593,10 +1638,28 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     if(mlDirect) dmg=beforeMolianHit(state,actor,tc,tidIn,mlMove,dmg,stance,logLines);
     if(scytheBattle)dmg=defendMolian(state,actor,tc,skill,dmg,melee,logLines,
       (source,target,n,name)=>molianImpact(state,source,target,n,name,false,logLines,defeated));
+    if(eligible){
+      dmg=smithRiposte(actor,dmg,logLines);
+      dmg=smithMitigate(state,actor,tc,dmg,melee,tidIn,logLines);
+      dmg=smithStrike(actor,tc,dmg,smithMove?.move==='破盾重击',logLines);
+    }
     const crit = pipe.crit;   // 被动：暴击
     const { absorbed, lost, note } = mlMove?.execute&&dmg>0&&tc.curShield<=0
       ? {...damageHp(state,tc,dmg,opts.actorId,true),absorbed:0}
-      : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce');
+      : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce',0,eligible);
+    smithAbsorb(tc,absorbed,logLines);
+    if(eligible){
+      smithAfterHit(state,actor,tc,lost,absorbed,elem,logLines);
+      smithReflect(tc,amount=>{
+        if(actor.curHp<=0||actor.left)return 0;
+        const mirror=shieldedHit(state,actor,amount,tid,false);
+        smithAbsorb(actor,mirror.absorbed,logLines);
+        const n=mirror.absorbed+mirror.lost;
+        addStat(actor,'taken',n);addStat(tc,'dealt',n);
+        if(actor.curHp<=0)pushDefeated(actor.id);
+        return n;
+      },logLines);
+    }
     const shieldTag = absorbed > 0 ? `（护盾抵消 ${absorbed}）` : '';
     const connected=absorbed>0 || lost>0 && tc.raidArmorDamage==null || oldBarrier>(tc.miefa?.barrier??0) || (stance==='parry' && pipe.dmg>0);
     if(daomoMove && !connected)contact.delete(tid);
@@ -1616,7 +1679,8 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     if (duel && hits > 1) logLines.push('  ↳ 连击 ' + hits + ' 段，合并结算。');
     if (duel && !open && !applied.has(tid) && tc.curHp > 0 && lost + absorbed > 0 && !(daomoMove&&immune(state,tc))) {
       const rawPoise = poiseDamage(actorBlock, tb, e, magic, power / Math.max(1, atkTier), skillText);
-      const impact = Math.round(rawPoise * (tc.defending ? .5 : stance === 'parry' && !magic ? .25 : 1));
+      let impact = Math.round(rawPoise * (tc.defending ? .5 : stance === 'parry' && !magic ? .25 : 1));
+      if(smithStopPush(tc,impact,skillText,logLines))impact=0;
       const charging = tc.charging?.name;
       const broke = wearPoise(tc, impact);
       logLines.push(broke ? tb.name + ' 韧性崩溃，露出破绽！' + (charging ? '「' + charging + '」蓄力被打断。' : '') :
@@ -1625,9 +1689,10 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     if(daomoMove)connectDaomo(state,actor,tc,connected,stance|| (tc.defending?'defend':''),!!contact.get(tid)?.channeling,logLines);
     if(tc.miefa && melee && lost>0)miefaCounter(state,tc,actor,logLines,miefaDamage);
     if (stance === 'counter' && tc.curHp > 0 && actor.curHp > 0 && !daomoCounter(state,tc,logLines)) {
-      const riposte = damagePipeline({ base: effCombatStats(tc, tb).patk * .85, atkTier: tb.patk, defTier: effCombatStats(actor, actorBlock).pdef, duelSource: tb, targetDefending: actor.defending }).dmg;
+      const riposte = smithRiposte(tc,damagePipeline({ base: effCombatStats(tc, tb).patk * .85, atkTier: tb.patk, defTier: effCombatStats(actor, actorBlock).pdef, duelSource: tb, targetDefending: actor.defending }).dmg,logLines);
       const blocked = Math.min(actor.curShield, riposte);
       actor.curShield -= blocked;
+      smithAbsorb(actor,blocked,logLines);
       const answer = damageHp(state,actor,riposte-blocked,tid).lost;
       addStat(tc, 'dealt', answer + blocked); addStat(actor, 'taken', answer + blocked);
       noteMaxHit(state, tid, opts.actorId, answer + blocked, '反击');
@@ -1741,7 +1806,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       const defT = effCombatStats(tc, tbb)[channel === 'magic' ? 'mdef' : 'pdef'];
       const base = ((e.mult ?? 0) * oAtk + (e.flat ?? 0)) * (channel ? e.times ?? 1 : 1);
       let dmg = damagePipeline({ duelSource: duel ? ownerB : undefined, base, atkTier: oAtk, defTier: defT, pierce: e.pierce, targetDefending: tc.defending }).dmg;   // 素链：触发追加不吃攻方 buff/词缀/暴击（防触发滚雪球），但同吃破防保底/防御减半
-      if (e.tag !== 'pierce' && tc.curShield > 0) { const ab = Math.min(tc.curShield, dmg); tc.curShield -= ab; dmg -= ab; }
+      if (e.tag !== 'pierce' && tc.curShield > 0) { const ab = Math.min(tc.curShield, dmg); tc.curShield -= ab; smithAbsorb(tc,ab,logLines); dmg -= ab; }
       const { lost } = damageHp(state,tc,dmg,ownerId);
       if (lost > 0) logLines.push(`  ↳ ${source} 触发·对 ${tbb.name} 追加 ${lost} 点伤害。`);
       addStat(ownerC, 'dealt', lost); addStat(tc, 'taken', lost);
@@ -1823,7 +1888,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian)) return ids.flatMap(id => {
+  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -1861,7 +1926,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);
@@ -1982,7 +2047,7 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
         const p = state.participants[id];
         if (!state.rules) {
           p.defending = false; p.guardedBy = undefined;
-          p.curShield = 0; p.maxShield = 0;
+          p.curShield = p.maxShield = smithLayerTotal(p);
         }
         for (const k of Object.keys(p.cooldowns)) {
           p.cooldowns[k] = Math.max(0, p.cooldowns[k] - 1);
@@ -1996,6 +2061,7 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
   } while (isOut(state.order[state.turn]) && guard < state.order.length * 4 + 8);
 
   const cur = state.order[state.turn];
+  if(state.participants[cur])smithBeginTurn(state.participants[cur]);
   if (state.rules && state.participants[cur]) {
     advanceMarks(state,cur);
     const next = state.participants[cur];
@@ -2007,7 +2073,7 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
       if (p.shieldThrough && p.shieldThrough >= state.round) continue;
       if ((p.shieldUntil ?? p.id) === cur || (p.shieldUntil && isOut(p.shieldUntil))) {
         delete p.shieldThrough;
-        p.curShield = p.maxShield = 0;
+        p.curShield = p.maxShield = smithLayerTotal(p);
         delete p.shieldUntil;
       }
     }

@@ -326,6 +326,7 @@ export interface SocketedGem {
 
 export interface InventoryItem {
   alchemy?: import('../systems/alchemyTypes').AlchemyProduct;
+  smith?: import('../systems/smithCatalog').SmithMark;
   molianBinding?: 'practice'|'relic';
   id: string;
   name: string;
@@ -536,8 +537,9 @@ export function formatItemLine(it: any): string {
 // 归一化：去标点/空格，并去掉「的/之」等填充虚词——让"劣质餐刀"与"劣质的餐刀"视为同名
 const stackNorm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').toLowerCase();
 // 专精或改良前后可能出现同名同品级、实际效果不同的消耗品。入库和整理背包遵守同一规则。
-const recipeStack = (it: Pick<Partial<InventoryItem>, 'tags'|'effect'|'category'|'alchemy'>) =>
+const recipeStack = (it: Pick<Partial<InventoryItem>, 'id'|'tags'|'effect'|'category'|'alchemy'|'smith'>) =>
   it.alchemy?.batch ? '炼金批次:' + it.alchemy.batch :
+  it.smith ? '匠印:' + it.id :
   Array.isArray(it.tags) && it.tags.includes('按图制作') ? JSON.stringify([it.category, it.effect || '']) : '';
 
 // 不让后续普通掉落、自动整理或商店货品吞掉不同入场的来源、效果与付款凭据。

@@ -4,6 +4,7 @@ import { describeRule, isActiveRule, parseSpecial, type Rule } from './combatRul
 import { effectMode, type CombatEffect } from './combatTags';
 import { reduceHealing, statusTargetIds } from './combatStatus';
 import { duelCost } from './combatTactics';
+import { smithCanWard, smithWard } from './smithCombat';
 
 export type SpecialSource = {key:string; name:string; rule:Rule};
 type Timed = Extract<Rule,{kind:'lock'|'undying'|'antiRevive'|'ignoreWard'|'healBlock'}>;
@@ -207,7 +208,7 @@ export function executeSpecial(state:BattleState,id:string,skill:Skill,targetId:
 
 
 /** 进入此处的 dmg 已扣掉护盾。技能源支付从不走受击通道。 */
-export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?:string,execution=false) {
+export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?:string,execution=false,direct=false) {
   if(!Number.isFinite(dmg) || dmg<=0 || c.curHp<=0 || c.left)return {lost:0,note:''};
   const id=c.id, b=state.initialState[id];
   const passives=b?.specials??[];
@@ -249,7 +250,8 @@ export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?
     const protectedNow=!!immortal || c.status.some(s=>s.combat?.undying);
     const piercer=attacker?.find(s=>s.rule.kind==='bypassWard');
     const broken=mark(c,'ignoreWard');
-    if((ward || protectedNow) && (piercer || broken)) {
+    const armor=direct && !execution && smithCanWard(c);
+    if((ward || protectedNow || armor) && (piercer || broken)) {
       ev('bypassWard',broken?.name??piercer!.name,{actorId:broken?.source??sourceId!});
     }else if(protectedNow) {
       hp=1; note='（不死）';
@@ -259,6 +261,9 @@ export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?
       hp=1; note='（免死）';
       if(ward.rule.turns>0)applyMark(c,{kind:'undying',source:id,name:ward.name,left:ward.rule.turns});
       ev('deathWard',ward.name,{turns:ward.rule.turns});
+    }else if(armor){
+      smithWard(c,dmg-before+1,b.maxHp);
+      hp=1;note='（余烬·免死）';
     }
   }
   // 复活按扣至 0 的实际损失统计。返回值不能用复活后的净差，否则吸血和承伤会变负数。

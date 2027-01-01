@@ -12,6 +12,8 @@ import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { alchemyCommands, alchemyPlan, alchemyWarning } from '../systems/alchemyCombat';
+import { chooseSmith, smithActions, smithPrompt } from '../systems/smithCombat';
+import { newLogId } from '../store/combatStore';
 import { useResource } from '../store/resourceStore';
 import { useMp } from '../store/multiplayerStore';
 import { telegraphIntent } from '../systems/enemyAI';
@@ -599,6 +601,17 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
     onPlayerAction(action, ids, selectedSkill?.id, action === 'item' ? itemId : undefined);
   }
   function skip() { if (myTurn) onPlayerAction('defend', []); }
+  const forgeChoice=smithPrompt(battle);
+  const forgeMoves=curActor?smithActions(battle,curActor):[];
+  function replyForge(accept:boolean) {
+    const c=useCombat.getState();
+    if(mpMode==='guest'||roomWaiting||c.apiBusy||c.battle!==battle||!forgeChoice)return;
+    const next=structuredClone(battle);
+    const lines:string[]=[];
+    chooseSmith(next,accept,lines);
+    next.log.push({id:newLogId(),timestamp:Date.now(),round:battle.round,actorId:'B1',type:'system',text:lines.join(' ')});
+    c.setBattle(next);
+  }
 
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
@@ -732,12 +745,33 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
               )}
               <EndStats battle={battle} />
+              {!!battle.participants.B1?.smith?.facts.length && (
+                <details className="text-xs text-amber-200">
+                  <summary className="cursor-pointer">工艺实录 · {battle.participants.B1.smith.facts.length} 条{battle.training?'（演练不记入履历）':''}</summary>
+                  {battle.participants.B1.smith.facts.map((f,i)=><div key={i}>{f.effect} · {f.detail}</div>)}
+                </details>
+              )}
               {battle.context.arena && <div className="text-xs text-amber-200">
                 {battle.context.location} · {battle.participants.B1?.curHp <= 0 ? '已救护离场，保留 1 点生命。' : '按赛末状态离场。'}
                 生命、能量和道具消耗已结算。需要治疗时可在战报后说明恢复目标和费用上限。
               </div>}
               {!battle.training && !battle.context.arena && <Disposal battle={battle} />}
             </div>
+          ) : forgeChoice && mpMode!=='guest' ? (
+            <div className="space-y-2 text-xs text-amber-100">
+              <p>{forgeChoice==='分片胸甲'?'分片胸甲 · 本场首次遭受所选类型直击时减伤 12%。':
+                '守夜活铠 · 生命低于 25%，切换后获得 8% 最大生命的短盾，下次行动放弃进攻。拒绝后本战不再切换。'}</p>
+              <div className="flex flex-wrap gap-2">
+                <button disabled={apiBusy||!!roomWaiting} className="rounded bg-amber-800 px-3 py-2" onClick={()=>replyForge(true)}>
+                  {forgeChoice==='分片胸甲'?'近防':'切换掩护'}
+                </button>
+                <button disabled={apiBusy||!!roomWaiting} className="rounded bg-slate-700 px-3 py-2" onClick={()=>replyForge(false)}>
+                  {forgeChoice==='分片胸甲'?'远防':'保持进攻'}
+                </button>
+              </div>
+            </div>
+          ) : myTurn && curActor?.smith?.yieldAttack ? (
+            <button className="rounded bg-amber-800 px-3 py-2 text-xs" disabled={apiBusy} onClick={skip}>守夜活铠 · 履行掩护，结束本手</button>
           ) : myTurn && stunned ? (
             <div className="flex items-center justify-between">
               <div className="text-sm text-amber-300">💫 {battle.initialState[curId]?.name ?? '当前角色'} 被控制，本回合无法行动。</div>
@@ -769,6 +803,20 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {curActor?.smith && !apiBusy && !autoOn && !failure && (
+                <details className="rounded border border-amber-800/50 bg-amber-950/20 px-2 py-1 text-xs text-amber-100">
+                  <summary className="cursor-pointer">锻造工艺 · {curActor.smith.pieces.map(p=>p.effect).join('、')}
+                    {forgeMoves.length>0 && ' · 可用 '+forgeMoves.length+' 招'}
+                  </summary>
+                  {!forgeMoves.length && <div className="py-1 text-slate-300">当前无主动工艺可用，满足条件的被动工艺自动结算。</div>}
+                  {forgeMoves.map(m=><button key={m.id+m.target} type="button"
+                    className="my-1 block w-full rounded bg-slate-800 p-2 text-left hover:bg-amber-950"
+                    onClick={()=>onPlayerAction('skill',[m.target],m.id)}>
+                    <b>{m.move} · {battle.initialState[m.target].name}</b>
+                    <div className="text-slate-300">{m.desc}。点击立即出手。</div>
+                  </button>)}
+                </details>
+              )}
               {hazard && <div className="text-xs text-amber-200 py-1" role="status">{hazard}</div>}
               <div className="cb-actions" data-duel={duel}>
                 {availableActions.map(a => {

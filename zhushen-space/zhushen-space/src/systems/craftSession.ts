@@ -1,4 +1,5 @@
 import { reviewProduct, trackProduct, validateProduct } from './manufacturingReview';
+import { checkSmithCraft, smithPreview, settleSmithCraft, registerSmithCraft } from './smithCraft';
 import { SKILL_TALENT_GUIDE, CRAFT_RULE, EQUIP_SET_RULE } from '../promptRules';
 import { apiChatFallback } from './apiChat';
 import { keysOf } from './apiUrl';
@@ -114,7 +115,7 @@ function openWorkshop(regen: boolean) {
     if (C.config.enabledModes[C.session.modeId] === false) throw Error('该合成门类已关闭，请选择其他门类。');
   }
   // 先确认本炉的可用路由，避免扣费或清掉仍能确认的预览。炼晶完全在本地完成。
-  const local = C.session.modeId === 'crystal' || !!quote;
+  const local = C.session.modeId === 'crystal' || !!quote || !!checkSmithCraft(C.session);
   const chain = local ? [] : manufacturingChain('craft').filter(api => api.baseUrl?.trim() && keysOf(api).length);
   if (!local && !chain.length) throw Error('合成 AI 接口未配置，请在「变量管理 → 合成工坊」选择共享接口，或配置正文接口。');
   if (regen) {
@@ -132,6 +133,8 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
   const mode = craftMode(sess.modeId);
   if (!sess.quality) throw Error('本次合成未掷定品质。');
   if (sess.alchemyQuote) return { products: [alchemyPreview(sess)] };
+  const smith = smithPreview(sess);
+  if (smith) return { products: [smith] };
   // 炼晶在本地生成可镶嵌宝石，倾向可指定属性或部位。
   if (mode.id === 'crystal') {
     const gem = generateGem(sess.quality.ceilingName, Math.random, craftGemWant(sess.tendency)).item;   // 倾向可指定属性/部位
@@ -367,6 +370,7 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   const stock = validateMaterials(consumed, false);
   const spentEp = alchemyEnergy(sess);
   const alchemy = settleAlchemy(sess);
+  const forging = settleSmithCraft(sess);
   consumeMaterials(consumed, false);
   // 镶嵌只属于原件。旧档堆叠还有剩余时，宝石仍留在原编号上，不能重复返还。
   for (const [it, count] of stock) {
@@ -433,8 +437,10 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
       quantity: 1, equipped: false, tags: suitKey ? ['合成工坊', '套装'] : sess.learned ? ['合成工坊', '按图制作'] : ['合成工坊'],
       acquisition: `合成工坊·${craftMode(sess.modeId).name}`,
       ...(alchemy ? { alchemy } : {}),
+      ...forging,
     });
     if (alchemy) registerAlchemy(alchemy, p.gradeDesc);
+    if (forging) registerSmithCraft(forging.smith);
   }
   const practice = learnedPractice(sess);
   if (sess.learned && practice) {
