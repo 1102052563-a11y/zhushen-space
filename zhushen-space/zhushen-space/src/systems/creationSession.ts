@@ -6,6 +6,8 @@ import { asText, useItems } from '../store/itemStore';
 import { useMp } from '../store/multiplayerStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
+import { useMisc } from '../store/miscStore';
+import { realmIdentity } from './realmIdentity';
 import { supportsVariableMode, useNextGameVariableMode } from '../store/variableMode';
 import { ATTR_MAX, ATTRS, startingQuantity, type CreationData } from './characterCreation';
 import { buildOpening } from './creationOpening';
@@ -37,10 +39,10 @@ export function prepareCreation(data: CreationData, customOpening?: string) {
     startItems: entries(data.startItems, '携带物品'),
     companions: entries(data.companions, '随行人物'),
   };
-  return { opening, initialize: (complete: () => void) => initializeCreation(prepared, complete) };
+  return { opening, initialize: (complete: () => void) => initializeCreation(prepared, complete, !!customOpening?.trim()) };
 }
 
-function writeProfile(d: CreationData) {
+function writeProfile(d: CreationData, location?: string) {
   usePlayer.getState().setProfile({
     name: d.name,
     gender: d.gender || undefined,      // 性别（开局设定，生图据此强制 1boy/1girl）
@@ -49,6 +51,7 @@ function writeProfile(d: CreationData) {
     personality: d.personality || undefined,           // 性格特质（简短）
     personalityDetail: d.personalityDetail || undefined,   // 性格详细描述（主角面板点击查看 + 注入 AI 上下文）
     homeParadise: d.paradise,
+    ...(location ? { location } : {}),
     preParadiseJob: d.prevProfession,   // 主角背景=入园前职业（开局设定）
     contractorId: d.contractId,         // 契约者ID（开局设定，可留空）
     baseAppearance: d.appearance || undefined,   // 基底外观（不可变，生图始终包含）
@@ -115,8 +118,11 @@ function addCompanions(d: CreationData, completeCompanions: () => void) {
 }
 
 /** 旧局清理完成后写入新角色。首轮正文会读到完整的档案、天赋、背包和队伍。 */
-export function initializeCreation(d: CreationData, completeCompanions: () => void): void {
-  writeProfile(d);
+export function initializeCreation(d: CreationData, completeCompanions: () => void, customOpening = false): void {
+  // 自定义开场保留其落点和首轮建档方式。内置开场出现在接引大厅，结算后才回居所。
+  const home = realmIdentity(d.paradise);
+  writeProfile(d, customOpening ? undefined : home.name + '·' + home.hall);
+  if (!customOpening) useMisc.getState().setTime({ worldName: home.name });
   if (d.canonRoute) {
     const route = useCanonRoute.getState();
     route.setEnabled(true);

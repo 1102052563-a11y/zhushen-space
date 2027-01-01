@@ -10,8 +10,9 @@ import { MvuValidationError } from './validation';
 import { unsafeText } from './worldValidation';
 import { mvuQuestGuide, seedMainRoute } from './questGuide';
 import { newMissionPenalty } from '../paradiseMission';
+import { realmIdentity } from '../realmIdentity';
 import { acceptedQuest } from './questReceipts';
-import { confirmsHandoff, confirmsRingSummary, hiddenQuestType, mandatoryCleared, markMainChain, oldFirstRing, pendingHandoff, questNameKey as key, sideQuestNames } from './questChain';
+import { combinedFinalReceipt, confirmsHandoff, confirmsRingSummary, hiddenQuestType, indexedFinalPair, mandatoryCleared, markMainChain, matchesReceiptEcho, namedReceipts, oldFirstRing, pairedReceipt, pendingHandoff, questNameKey as key, sideQuestNames, terminalReceipts } from './questChain';
 
 type Data = Record<string, unknown>;
 type State = ReturnType<typeof useMisc.getState>;
@@ -221,6 +222,10 @@ function confirmsFinalBatch(task: MiscTask, rings: QuestRing[], current: QuestRi
 function update(t: MiscTask, value: unknown, narrative: string, repairs?: string[], now = '') {
   const old = view(t);
   const row = { ...record(value, Object.keys(old)) };
+  const explicitCompletion = row.完成本环 === true;
+  const proposedNext = row.下一环 != null;
+  let combinedFinal = false;
+  let handoffRecords:string[]|undefined;
   const unlocked = useMisc.getState().settings.questGuardLock === false && !t.locked && !t.prof;
   const meta: Partial<MiscTask> = {};
   const rings = questRings(t);
@@ -274,12 +279,17 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
       repairs?.push(t.id + ' 已切换到第' + meta.currentRing + '条可选目标，原目标保留未完成');
     }
   }
-  if (current && row.完成本环 === true && (relaxed || row.下一环 != null)) {
+  // 严格回放也可能同时收到“完成本环”和同一 active 环的 done 回显。
+  // 只消除已有明确验收及总结的重复状态和摘要，不用下标回显推断验收或修改评级。
+  const echoedReceipt = explicitCompletion && current?.status === 'active' && current.idx === old.当前环 &&
+    typeof row.本环总结 === 'string' && !!row.本环总结.trim();
+  if (current && row.完成本环 === true && (relaxed || row.下一环 != null || echoedReceipt)) {
     const index = rings.indexOf(current);
     const proposed = rows(row.分环, rings.length + 1).slice();
     const turn = record(proposed[index], Object.keys(old.分环[index]));
     // 仅折叠同一环“完成”的重复写法。目标、编号、时限等仍逐一与原值比较。
-    if (typeof turn.状态 === 'string' && ringState(turn.状态) === 'done') {
+    if (typeof turn.状态 === 'string' && ringState(turn.状态) === 'done' &&
+        (relaxed || row.下一环 != null || (typeof turn.总结 === 'string' && turn.评级 === old.分环[index].评级))) {
       if (!row.本环总结 && turn.总结 !== old.分环[index].总结) row.本环总结 = turn.总结;
       if (!row.本环评级 && turn.评级 !== old.分环[index].评级) row.本环评级 = turn.评级;
       proposed[index] = { ...turn, 状态: old.分环[index].状态, 总结: old.分环[index].总结, 评级: old.分环[index].评级 };
@@ -300,6 +310,65 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     }
     // 同一次交接可能还会把紧邻的计划环标为 active。只消除状态回显，仍逐项校验目标、编号、奖惩和时限。
     const following = rings[index + 1];
+    if (echoedReceipt && !proposedNext && row.状态==='已完成' && row.终局===old.终局 &&
+        typeof turn.状态==='string' && ringState(turn.状态)==='done' && typeof turn.总结==='string' &&
+        turn.总结!==old.分环[index].总结 && typeof row.本环总结==='string' && index+2===rings.length &&
+        proposed.length===rings.length && Array.isArray(row.后续达成) && !row.后续达成.length &&
+        active(useMisc.getState()).filter(isMainQuest).length===1) {
+      const initial=old.分环[index+1], last=record(proposed[index+1],Object.keys(initial));
+      const pair=typeof last.状态==='string' && ringState(last.状态)==='done' && typeof last.总结==='string' &&
+        last.总结!==initial.总结 && indexedFinalPair(t,narrative,progress,turn.总结,last.总结,row.本环总结);
+      if (pair) {
+        proposed[index+1]={...last,状态:initial.状态,总结:initial.总结};
+        row.本环总结=pair[0];
+        row.后续达成=[{序号:index+2,总结:pair[1]}];
+        combinedFinal=true;
+      }
+    }
+    if (echoedReceipt && !proposedNext && (row.状态==='已完成' || row.状态===old.状态) && proposed.length===rings.length &&
+        Array.isArray(row.后续达成) && row.后续达成.length && typeof row.本环总结==='string') {
+      const claims=rows(row.后续达成,12).map(v=>record(v,['序号'],['总结','评级','证据']));
+      const first=typeof turn.总结==='string' && turn.总结.trim() && turn.总结!==old.分环[index].总结
+        ? turn.总结 : row.本环总结;
+      const endOfRoute=row.状态==='已完成';
+      const accepted=namedReceipts(t,narrative,progress,first,claims,endOfRoute,row.终局) ??
+        (first!==row.本环总结 ? namedReceipts(t,narrative,progress,row.本环总结,claims,endOfRoute,row.终局) : undefined);
+      if (accepted) {
+        for (let j=index+1; j<index+accepted.length; j++) {
+          const initial=old.分环[j], echo=record(proposed[j],Object.keys(initial));
+          if (typeof echo.状态==='string' && ringState(echo.状态)==='done' &&
+              typeof echo.总结==='string' && (echo.总结===initial.总结 ||
+              matchesReceiptEcho(echo.总结,accepted[j-index],narrative))) {
+            proposed[j]={...echo,状态:initial.状态,总结:initial.总结};
+          }
+        }
+        row.本环总结=accepted[0];
+        if (row.当前环===index+accepted.length+Number(!endOfRoute)) row.当前环=old.当前环;
+        // 旧任务未另列终局时，验证依据仍是已公布的最后一个目标，不能临时增补条件。
+        if (endOfRoute && !t.finale && row.终局!==old.终局) row.终局=old.终局;
+        if (endOfRoute) combinedFinal=true;
+        else handoffRecords=accepted;
+      }
+    }
+    if (echoedReceipt && !proposedNext && row.状态 === '已完成' && turn.状态 === 'done' &&
+        typeof turn.总结 === 'string' && turn.总结.trim() && typeof row.本环总结 === 'string' &&
+        index+2===rings.length && following?.status==='planned' && proposed.length===rings.length &&
+        Array.isArray(row.后续达成) && rows(row.后续达成,Number.MAX_SAFE_INTEGER).length<=1) {
+      const tail = old.分环[index+1], end = record(proposed[index+1],Object.keys(tail));
+      const repeat = row.后续达成.length ? record(row.后续达成[0],['序号'],['总结','评级','证据']) : null;
+      const repeated = repeat && repeat.序号===following.idx && typeof repeat.总结==='string' && repeat.评级===undefined ?
+        text(repeat.总结,'后续成果',progressLimit,true) : '';
+      const accepted = (!repeat || repeated) && end.状态==='done' && typeof end.总结==='string' && end.总结!==tail.总结 &&
+        combinedFinalReceipt(t,narrative,progress,row.本环总结,end.总结,
+          turn.总结!==old.分环[index].总结 && active(useMisc.getState()).filter(isMainQuest).length===1 ? turn.总结 : '',repeated);
+      if (accepted) {
+        // 仍由下面的只读校验逐项比较编号、目标、时限、奖惩、评级和其他所有环。
+        proposed[index+1] = {...end,状态:tail.状态,总结:tail.总结};
+        if (accepted === 'indexed') row.本环总结 = turn.总结;
+        row.后续达成 = [{序号:following.idx,总结:end.总结}];
+        combinedFinal = true;
+      }
+    }
     if (relaxed && following?.status === 'planned' && following.idx === current.idx + 1) {
       const planned = record(proposed[index + 1], Object.keys(old.分环[index + 1]));
       if (typeof planned.状态 === 'string' && ringState(planned.状态) === 'active') {
@@ -383,9 +452,16 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
   }
   const chain = isMainQuest(t) && !t.prof && (t.mvuChain || patch.mvuChain);
   const waiting = main && current && current === rings.at(-1) && pendingHandoff(progress, current.idx);
+  const further = rows(row.后续达成, Number.MAX_SAFE_INTEGER).map(raw => record(raw, ['序号'], ['总结','评级','证据']));
+  const verifiedEnd = main && chain && explicitCompletion && status === '已完成' && !proposedNext &&
+    current?.idx === t.currentRing && oldCount === rings.length && !Object.keys(meta).length &&
+    (combinedFinal || terminalReceipts(t, narrative, progress, summary, further));
+  // 两种验收都已核对逐环记录，后续只推进一次。保留可选支线的原有切换规则。
+  const completedAsBatch = finalBatch || verifiedEnd;
+  if (verifiedEnd && !finalBatch) repairs?.push(t.id + ' 已按原定终局、连续环号及正文逐环核对完成记录');
   // 不能把提前发出的整条成功当成未做的后续环已达成。保留本轮真实成果，允许最后必选环直接结案。
   if (success(status) && (waiting || (main && t.awaitingNextRing) ||
-      (chain && !finalBatch && rings.some(r => !r.optional && openRing(r) && r !== current)))) {
+      (chain && !completedAsBatch && rings.some(r => !r.optional && openRing(r) && r !== current)))) {
     status = '进行中';
     delete patch.rating;
     repairs?.push(t.id + ' 主线后续尚未完成，保留本轮进度，不提前归档');
@@ -415,10 +491,26 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     if (summary) patch.progress ??= summary;
     if (rating) patch.rating ??= rating;
   }
-  for (const raw of rows(row.后续达成, Number.MAX_SAFE_INTEGER)) {
-    const r = record(raw, ['序号'], ['总结', '评级', '证据']);
+  const receipts = main && current && explicitCompletion && !settle && !status && !Object.keys(meta).length &&
+    oldCount === rings.length && current.idx === t.currentRing && !t.awaitingNextRing &&
+    (!further.length || handoffRecords || (further.length === 1 && further[0].序号 === current.idx+1))
+    ? handoffRecords ?? pairedReceipt(t, narrative, progress, summary) : undefined;
+  if (receipts && current) {
+    try {
+      const summaries=receipts.map(x=>text(x,'本环成果',512));
+      for (const [j,value] of summaries.entries()) {
+        const idx=current.idx+j;
+        completed.set(idx,{...completed.get(idx),summary:value});
+      }
+      repairs?.push(t.id + ' 已按同一主线逐环验收公告和本轮进度核实第' + current.idx + '至' + (current.idx+summaries.length-1) + '环');
+    } catch (err) {
+      if (!(err instanceof MvuValidationError)) throw err;
+    }
+  }
+  for (const r of further) {
+    if (receipts && current && typeof r.序号==='number' && r.序号>current.idx && completed.has(r.序号)) continue;
     const target = rings.find(ring => ring.idx === r.序号);
-    if (!target || !openRing(target) || completed.has(target.idx) || (chain && !finalBatch && target !== current)) {
+    if (!target || !openRing(target) || completed.has(target.idx) || (chain && target !== current && !completedAsBatch)) {
       repairs?.push(t.id + ' 已跳过不存在、已结束或重复的后续环，保留其他任务变化');
       continue;
     }
@@ -482,14 +574,29 @@ function reward(value: unknown) {
     (_, prefix, amount) => prefix + boundedNumber(amount, '任务潜能点', 0, 4));
 }
 
+// 有些新任务照抄正文任务栏。只确认已有归属，不给任务增加可写的归属字段。
+// 「失败惩罚」和「惩罚」只在新建时等价，两个名称同时出现时不得有冲突。
+export function checkQuestDeclaration(row: Data) {
+  if (Object.hasOwn(row, '所属乐园')) {
+    const home = usePlayer.getState().profile.homeParadise?.trim();
+    const declared = text(row.所属乐园, '所属乐园', 80);
+    check(home && (declared === home || declared === realmIdentity(home).name), '新任务的所属乐园必须与角色已有归属一致');
+  }
+  if (!Object.hasOwn(row, '失败惩罚')) return;
+  const penalty = text(row.失败惩罚, '失败惩罚', 160);
+  check(!Object.hasOwn(row, '惩罚') || text(row.惩罚, '惩罚', 160) === penalty, '新任务的惩罚与失败惩罚不一致');
+  return penalty;
+}
+
 function create(value: unknown, id: string, now: string, repairs?: string[]): MiscTask {
-  const row = record(value, ['名称', '描述'], ['证据', '类型', '终局', '奖励', '惩罚', '开始时间', '截止时间', '分环', '进度', '状态', '评级',
+  const row = record(value, ['名称', '描述'], ['证据', '类型', '所属乐园', '终局', '奖励', '惩罚', '失败惩罚', '开始时间', '截止时间', '分环', '进度', '状态', '评级',
     ...(isRelaxedMvu() ? ['提示', '可选', '当前环'] : [])]);
   const name = text(row.名称, '名称', 64), desc = text(row.描述, '描述', 320);
   check(!/^[【\[]职业(?:任务)?[】\]]/.test(name), '职业任务只能通过世界卡建立');
   const hidden = hiddenQuestType(row.类型);
   const kind = hidden || row.类型 === '紧急' || row.类型 === '紧急任务' ? '支线' : row.类型 ?? '支线';
   check(kind === '主线' || kind === '支线', '任务类型只能是主线、支线或隐藏');
+  const declaredPenalty = checkQuestDeclaration(row);
   // 宽松模型有时在已接取的支线或隐藏委托顶层重复标注可选，不代表主线的可选环。
   if ('可选' in row) check(kind === '支线' && typeof row.可选 === 'boolean', '可选仅可用于支线或隐藏任务且必须是布尔值');
   const finale = text(row.终局, '终局', 160, true);
@@ -539,7 +646,7 @@ function create(value: unknown, id: string, now: string, repairs?: string[]): Mi
     id, name, desc, kind, status, rating: text(row.评级, '评级', 64, true) || undefined, startTime, endTime, addedAt: 0, ...(progress ? { progress } : {}),
     ...(hidden ? { hiddenQuest: true } : {}),
     reward: reward(row.奖励) || rings[0]?.reward || '',
-    penalty: text(row.惩罚, '惩罚', 160, true) || rings[0]?.penalty || '',
+    penalty: declaredPenalty || text(row.惩罚, '惩罚', 160, true) || rings[0]?.penalty || '',
     ...(finale ? {finale} : {}), ...(rings.length ? {rings,currentRing:rings.find(r => r.status === 'active')?.idx ?? 1} : {}),
   };
 }

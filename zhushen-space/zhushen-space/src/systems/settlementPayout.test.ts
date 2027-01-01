@@ -18,6 +18,7 @@ import { buildSettlementPlan } from './settlementPlan';
 import { seedExchangeInput, worldKeysInput } from './settlementIntent';
 import { currentVisit } from './settlementHonors';
 import { returnFromWorld } from './worldEntry';
+import { redeemWorldOffer } from './worldExchange';
 
 const worldName = '夜港';
 const first: MiscTask = { id:'T_1', name:'护航', kind:'主线', worldName, desc:'救回水手', status:'进行中', startTime:'', endTime:'',
@@ -76,24 +77,57 @@ it.each([undefined,'乐园币 ×100'])('同楼主线推进、支线另行核销�
   useMisc.setState({tasks:[],archivedTasks:[cleared,paid]});
   expect(taskDues(buildSettlementPlan(),new Map(),false).due).toEqual({乐园币:600,技能点:2});
 });
-function depart(simulateFailure = false, input = '【结算任务】') {
+function depart(simulateFailure = false, input = '【结算任务】', reply = card) {
   return runStateTransaction('回归验收', () => {
-    expect(isSettlementCard(input,card)).toBe(true);
-    const account = prepareSettlementAccount(card,[],captureTurnValues(),input);
+    expect(isSettlementCard(input,reply)).toBe(true);
+    const account = prepareSettlementAccount(reply,[],captureTurnValues(),input);
     useMisc.getState().markWorldSettled();
     new TurnSettlement(10).apply(account.commands,'narrative',{returning:true,playerAction:input});
     if (simulateFailure) useItems.getState().adjustCurrency('技能点',-1);
-    account.verify(captureTurnValues);
+    account.verify(captureTurnValues,10);
     returnFromWorld(10,20);
     return account.receipt(captureTurnValues());
   });
 }
+it.each([false,true])('结算回复误写货架商品不直接入包，明确契约仍按应付数量核销（有约定 %s）', promised => {
+  const special='猎影破甲手雷';
+  usePlayer.getState().setProfile({homeParadise:'轮回乐园'});
+  if (promised) useMisc.setState({archivedTasks:[cleared,{...side,reward:'物品「猎影破甲手雷」×1'}]});
+  const extras=[special,'轮回乐园·猎影破甲手雷','夜港·潮盐止血粉','夜港·夜行药剂','港口通行证'];
+  const reply = card.replace('</upstore>', '\n'+extras.map(name =>
+    'createItem('+JSON.stringify({name,category:'消耗品',quantity:3})+')').join('\n')+'</upstore>');
+  depart(false, '【结算任务】',reply);
+  const qty = (name:string) => useItems.getState().items.reduce((n,i) => n+(i.name===name ? i.quantity:0),0);
+  expect(extras.map(qty)).toEqual([Number(promised),0,0,0,3]);
+  const [sheet]=useWorldRecord.getState().exchanges;
+  expect(sheet.slots.every(s => !s.redeemed)).toBe(true);
+  const before=useItems.getState().currency.乐园币;
+  redeemWorldOffer(sheet,'realm');
+  expect(qty(special)).toBe(Number(promised)+1);
+  expect(useItems.getState().currency.乐园币).toBe(before-800);
+  expect(() => redeemWorldOffer(sheet,'realm')).toThrow();
+});
+it('同楼先探索后建世界志的旧行程凭据仍可解锁商品，更早的同名世界记录不会串入', () => {
+  const visit = currentVisit();
+  const id = useWorldRecord.getState().activateWorld({name:worldName,turn:5});
+  useWorldRecord.getState().updateRecord(id, {entryTimestamp:5});
+  usePlayer.getState().setProfile({sourceJournal:[
+    {key:'prev',visit,turn:4,kind:'探索',label:'护送水手',amount:2,total:2},
+    {key:'next',visit,turn:5,kind:'探索',label:'调查密室',amount:2,total:4},
+  ]});
+  const receipt = depart();
+  expect(receipt.exchangeId).toBe(id);
+  expect(receipt.sourceJournal).toMatchObject([{key:'next',visit}]);
+  expect(useWorldRecord.getState().exchanges[0].slots[1].reason).toContain('调查密室');
+});
 it('转化种子只给一枚，保留单独的任务欠款，不发世界奖或里程碑', () => {
   useMisc.setState({archivedTasks:[{...cleared,received:{乐园币:200}}]});
   usePlayer.getState().setProfile({worldSource:99});
   expect(()=>depart(false,seedExchangeInput)).toThrow('不足');
   usePlayer.getState().setProfile({worldSource:108});
   const receipt = depart(false,seedExchangeInput);
+  expect(receipt.exchangeId).toBeUndefined();
+  expect(useWorldRecord.getState().exchanges).toEqual([]);
   expect(receipt.plan).toMatchObject({seedExchange:true,amount:0,levels:0,attrPoints:0,skillPoints:0});
   expect(useItems.getState().currency).toMatchObject({乐园币:500,技能点:5,黄金技能点:1});
   expect(usePlayer.getState().profile).toMatchObject({level:3,brandLevel:'2',attrPoints:4,worldSource:0,worldHonors:{earned:[]}});
@@ -107,6 +141,9 @@ it('125% 达到 SS 时只领一档奖励并继承 S+ 里程碑，已核销款不
   useMisc.setState({archivedTasks:[cleared,{...side,received:{乐园币:100}},extra,final]});
   const receipt = depart();
   expect(receipt.plan).toMatchObject({effectiveCount:5,grade:'SS',amount:46000,worldChest:false,levels:4,brandLevels:5});
+  const [shelf] = useWorldRecord.getState().exchanges;
+  expect(shelf).toMatchObject({id:receipt.exchangeId,grade:'SS',world:worldName,turn:10});
+  expect(shelf.slots.map(s => s.id)).toEqual(['local','deed','realm','medal']);
   expect(useItems.getState().currency).toMatchObject({乐园币:100+46000+600,技能点:5+13+4+2,黄金技能点:1});
   expect(usePlayer.getState().profile).toMatchObject({attrPoints:34,level:7,brandLevel:'7',worldSource:0,
     worldHonors:{sCount:1,perfectCount:1,earned:['rank-s','perfect']}});
@@ -115,6 +152,11 @@ it('125% 达到 SS 时只领一档奖励并继承 S+ 里程碑，已核销款不
   const paid=captureTurnValues();
   expect(()=>depart()).toThrow('没有待结算');
   expect(captureTurnValues().currency).toEqual(paid.currency);
+  const charm = redeemWorldOffer(shelf, 'medal');
+  expect(charm).toMatchObject({category:'饰品', origin:worldName, acquisition:'世界专属兑换'});
+  expect(useItems.getState().items.some(i => i.name === '通关勋章')).toBe(false);
+  expect(useItems.getState().items.some(i => i.name === '完美攻略者纪念徽章')).toBe(true);
+  expect(useItems.getState().currency).toEqual(paid.currency);
 });
 it('150% 首次突破只发一个世界级宝箱和一枚徽章，低阶不能替换钥匙，不重复兑现成就', () => {
   usePlayer.getState().setProfile({worldSource:150});
@@ -176,6 +218,7 @@ it('任务原价与环小计只计一次，实际钱包、升级、潜能及实�
 it('入账不完整时整笔回滚并可重试', () => {
   const before=captureTurnValues();
   expect(()=>depart(true)).toThrow('核账未通过');
+  expect(useWorldRecord.getState().exchanges).toEqual([]);
   const restored=captureTurnValues();
   expect(restored.currency).toEqual(before.currency);
   expect(restored.profile).toEqual(before.profile);
@@ -183,6 +226,7 @@ it('入账不完整时整笔回滚并可重试', () => {
   expect(restored.bonusPP).toBe(before.bonusPP);
   expect(restored.worldName).toBe(worldName);
   expect(depart().plan?.sideDone).toBe(1);
+  expect(useWorldRecord.getState().exchanges).toHaveLength(1);
 });
 it('当次旅程超过四十条归档仍完整保留，不遗失首条主线', () => {
   for (let i=3;i<=53;++i) {
@@ -215,6 +259,8 @@ it('未完成主线不能仅凭模型自称有回归许可领通关奖，强退�
   account.verify(captureTurnValues);
   const receipt = account.receipt(captureTurnValues());
   expect(receipt.plan).toMatchObject({grade:'E',amount:0,forced:true});
+  expect(receipt.exchangeId).toBeUndefined();
+  expect(useWorldRecord.getState().exchanges).toEqual([]);
   expect(receipt.notes.join()).toContain('强行处决');
   expect(captureTurnValues().currency).toEqual(before.currency);
 });

@@ -1,6 +1,8 @@
 import { PanelMark } from '../PanelChrome';
 import { lazy, type ReactNode } from 'react';
 import { useChest } from '../../store/chestStore';
+import { usePlayer } from '../../store/playerStore';
+import { realmIdentity } from '../../systems/realmIdentity';
 import { genShopGoods, buyShopCompanion } from '../../systems/marketActions';
 import { runArenaLadderPhase, scoutArenaOpponent } from '../../systems/arenaOpponents';
 import { discardArenaOpponent, sweepArenaOpponents, type createArenaChallenges } from '../../systems/arenaChallenges';
@@ -29,6 +31,7 @@ export function FacilityPanels({
   nav: { panels, openPanel, closePanel }, joyEnabled, startArenaBattleWith,
   social: { onJoySend, onJoyGreet }, manufacturing, children,
 }: Props) {
+  const realm = realmIdentity(usePlayer(s => s.profile.homeParadise));
   const {
     runEnhanceFinalizePhase, runEquipAscendPhase, confirmEquipAscend, runEquipCraftPhase, confirmEquipCraft,
     extractEssence, runCraftProcessGenPhase, runCraftPhase, confirmCraft, runChestOpenPhase, confirmChestOpen,
@@ -48,10 +51,11 @@ export function FacilityPanels({
             </header>
             <div className="pc-hub">
               {([
-                ['enhance', '装备强化', '强化装备、镶嵌宝石与锻造'],
+                ['shop', '系统商店', realm.shop + ' · 购买、回收、赎回与世界兑换'],
+                ['enhance', '装备强化', realm.forge + ' · 强化、镶嵌与锻造'],
                 ['skillUp', '技能升级', '分配技能点与黄金技能点'],
                 ['joy', '欢愉宫', '进入大厅，查看接待与服务'],
-                ['arena', '竞技场', '寻找对手，发起竞技挑战'],
+                ['arena', '竞技场', realm.trial + ' · 寻找对手，发起挑战'],
               ] as const).map(([id, title, hint]) => (id !== 'joy' || joyEnabled) && (
                 <button key={id} aria-label={title} onClick={() => {
                   closePanel('facilities');

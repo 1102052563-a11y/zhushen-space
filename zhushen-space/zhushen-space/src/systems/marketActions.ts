@@ -16,9 +16,10 @@ import { estimateFairValue, priceVerdict, formatFairRange, sumFairValues, VERDIC
 import { pushSceneNotice } from './allocNotice';
 import { getPrompt } from '../store/promptOverrideStore';
 import { useShop } from '../store/shopStore';
-import { parseEntryJson } from './evolutionRequest';
+import { parseEntryJson, parseEvolutionJson } from './evolutionRequest';
 import { getChannelApi, beginChannel } from './socialChannel';
 import { socialRequest } from './socialRequest';
+import { realmIdentity } from './realmIdentity';
 
 function amount(x: unknown, min = 0) {
   return (typeof x === 'number' || typeof x === 'string' && !!x.trim())
@@ -93,16 +94,24 @@ export async function genShopItems() {
   const localLine = localName && !isHomeWorld(M.worldName || '')
     ? `\n- **当地货币**：本世界流通「${localName}」（主角现持 ${M.localCurrency}）。**约一半商品**（本地土产/凡俗物资/低阶消耗品）用它计价——"currency":"${localName}"；乐园制式装备/高阶物仍用乐园币/魂币。`
     : '';
-  const sys = `你是「轮回乐园·系统商店」补货员。一次性生成 **10 件** 待售商品，类别要丰富搭配：消耗品、制式装备(武器/防具/饰品)、技能书/技能卷轴、材料、工具、特殊物品等。
-- 贴合当前世界(${M.worldName || '轮回乐园'})与主角阶位(${prof.tier || '一阶'}·Lv.${prof.level})的强度区间；**价格一般偏高**（系统商店溢价，约市场价 1.2~1.8 倍）。${localLine}
+  const realm = realmIdentity(prof.homeParadise);
+  const sys = `你是「${realm.name}·${realm.shop}」补货员。一次性生成 **10 件** 待售商品，类别要丰富搭配：消耗品、制式装备(武器/防具/饰品)、技能书/技能卷轴、材料、工具、特殊物品等。
+- 其中至少三种针对所属乐园特长「${realm.specialty}」及目标「${realm.mission}」，以本园设施或当地为来源。
+- price 是每份商品的正整数单价，qty 是可买的库存。至少两种消耗品或材料可拆买，库存 3 至 12 份，独件装备库存 1。不得按整叠总价填 price。
+- 贴合当前世界(${!M.worldName || isHomeWorld(M.worldName) ? realm.name : M.worldName})与主角阶位(${prof.tier || '一阶'}·Lv.${prof.level})的强度区间；**价格一般偏高**（系统商店溢价，约市场价 1.2~1.8 倍）。${localLine}
 - 每件按物品固定格式给全字段。**只输出 JSON**：{"items":[{"name","category"(武器/防具/饰品/消耗品/材料/工具/特殊物品/重要物品等),"subType","gradeDesc"(品质色由低到高:白/绿/蓝/紫/暗紫/淡金/金/暗金/传说级/史诗级/圣灵级/不朽级/起源级/永恒级/创世,按强度选合适档),"price"(数字),"currency"("乐园币"或"魂币"${localName ? `或"${localName}"` : ''}),"effect","combatStat"(装备攻防机器可读如"法术攻击力 60-135"/"防御力 8-12"),"durability","requirement","affix","origin","intro","appearance","qty"(默认1)}]}，共 10 件，不要任何多余文字或 markdown。
 
 ${getPrompt('EQUIP_CODEX', EQUIP_CODEX)}`;
   try {
     const { content } = await apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: '只输出 JSON {"items":[…10件…]}。' }], { promptTask: 'shopRestock', signal: request.signal, timeoutMs: 90000 });
     if (!request.current()) return [];
-    const j = parseEntryJson(content);
-    const items = (Array.isArray(j?.items) ? j.items : []).filter(validProduct).slice(0, 10);
+    // 少量模型会在最后一件商品后多输出逗号。只修复完整的 JSON，仍逐件校验库存与单价。
+    const j = parseEntryJson(content) ?? parseEvolutionJson(content);
+    const items = (Array.isArray(j?.items) ? j.items : []).map((it: any) =>
+      typeof it?.currency === 'string' ? { ...it, currency: it.currency.trim() } : it
+    ).filter((it: any) =>
+      validProduct(it) && amount(it.price, 1) && (it.currency == null ||
+        ['乐园币', '魂币', '灵魂钱币', ...(localLine ? [localName, '当地货币', '本地货币'] : [])].includes(it.currency))).slice(0, 10);
     // 💰 经济气候系数：**乘**在 AI 报出的价上（既有「品级×评分×分类×数量」公允价阶梯仍是唯一基准，这里只叠一层行情）。
     //    萧条时东西便宜、粮荒时粮价飞涨——让经济状态对玩法真正可感。无经济数据时系数=1，行为与升级前一致。
     try {
@@ -127,7 +136,8 @@ export async function genSellQuotes(list: { id: string; name: string; gradeDesc:
   const M2 = useMisc.getState();
   const localName2 = (M2.localCurrencyName || '').trim();
   const localOpt = localName2 && !isHomeWorld(M2.worldName || '') ? `或"${localName2}"(本地凡俗物/土产给当地货币价)` : '';
-  const sys = `你是「轮回乐园·系统回收」估价员，为主角要出售的物品逐件给出**回收报价**（系统回收价约市场价 50%~80%，按品质/效果/稀有度/数量估算；品质越高价越高）。
+  const sys = `你是「${realmIdentity(usePlayer.getState().profile.homeParadise).name}·系统回收」估价员，为主角要出售的物品逐件给出**回收报价**（系统回收价约市场价 50%~80%，按品质/效果/稀有度/数量估算；品质越高价越高）。
+price 必须是该编号本次选中数量的整笔正整数总价。按 x 后的数量计一次，同名物品按编号分开。
 **只输出 JSON**：{"quotes":[{"id":"原样照抄物品id","price":数字,"currency":"乐园币"或"魂币"${localOpt}}]}，每件一条，不要多余文字。
 
 【待估物品】
@@ -135,10 +145,10 @@ ${lines}`;
   try {
     const { content } = await apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: '只输出 JSON {"quotes":[...]}。' }], { promptTask: 'shopRecycle', signal: request.signal, timeoutMs: 60000 });
     if (!request.current()) return {};
-    const j = parseEntryJson(content);
+    const j = parseEntryJson(content) ?? parseEvolutionJson(content);
     const out: Record<string, { price: number; currency: string }> = {};
     (Array.isArray(j?.quotes) ? j.quotes : []).forEach((q: any) => {
-      if (!amount(q?.price) || !list.some(item => item.id === String(q.id))) return;
+      if (!amount(q?.price, 1) || !list.some(item => item.id === String(q.id))) return;
       const currency = String(q.currency ?? '乐园币').trim();
       const local = localOpt && [localName2, '当地货币', '本地货币'].includes(currency);
       if (!local && !['魂币', '灵魂钱币', '乐园币'].includes(currency)) return;

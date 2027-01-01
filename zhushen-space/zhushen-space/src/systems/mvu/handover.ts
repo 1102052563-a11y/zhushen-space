@@ -2,6 +2,8 @@ import { entries, object, type Row } from './contextRows';
 import type { VerifiedPatch } from './protocol';
 import { cnNum } from '../calendar';
 import type { PanelEntry } from '../panelHistory';
+import { ordinaryAdd } from './inventory';
+import { storyFacts } from '../storyFacts';
 
 type Handover = { partner: string; type: '赠送' | '转移' };
 const roles = /伙计|店小二|店主|掌柜|车夫|车匠|侍者|守卫|守军|门卫|摊主|老板|信使|队友|同伴|商人|村长|老人|小贩|士兵|向导/gu;
@@ -115,8 +117,94 @@ export function confirmedHandover(before: Row, id: string, narrative: string, qu
   return results.length === 1 ? results[0] : undefined;
 }
 
+// 返场人只把东西递到主角面前、仍在等答复，此时双方都没有交割。只认本轮
+// 唯一的纯赠送、逐件对应的新增物品。交割不明、钱货混写等仍由原交易流程核对。
+export function unacceptedOffer(before: Row, next: Row, target: string,
+  goods: { 编号: string; 数量: number }[], story: string, patch: VerifiedPatch) {
+  const fresh = next.新增物品;
+  if (!Array.isArray(fresh) || !fresh.length || fresh.length !== goods.length ||
+      !Array.isArray(next.新增装备) || next.新增装备.length) return;
+  const ids = Object.entries(object(before._离场NPC)).filter(([, name]) => name === target);
+  if (ids.length !== 1 || !Array.isArray(next.返场NPC) || !next.返场NPC.includes(ids[0][0]) ||
+      [...entries(before.在场NPC), ...entries(before.宠物)].some(([, n]) => n.姓名 === target)) return;
+  const operations = patch.operations.filter(op => op.op === 'move' ||
+    /^\/(?:新增物品|交易事件|装备|背包|新增装备|主角\/(?:乐园币|灵魂钱币)|世界\/当地货币)(?:\/|$)/.test(op.path));
+  if (operations.length !== goods.length + 1 || operations.some(op => op.op !== 'insert' ||
+      !['/新增物品/-', '/交易事件/-'].includes(op.path))) return;
+  const names: string[] = [];
+  for (const [i, row] of fresh.entries()) {
+    const item = ordinaryAdd.safeParse(row);
+    if (!item.success || item.data.数量 !== 1 || item.data.名称.length < 2 ||
+        !goods.some(g => g.编号 === '/新增物品/' + i && g.数量 === 1)) return;
+    names.push(standard(item.data.名称));
+  }
+  if (names.some((name, i) => names.some((other, j) => i !== j && other.includes(name)))) return;
+  const hero = String(object(before.主角).姓名 ?? '');
+  const prose = standard(storyFacts(story)
+    .replace(/^\s*\**【候选行动】[\s\S]*$/mu, '')
+    .replace(/^[ \t]*>.*$/gmu, '').replace(/[“‘"「『][^”’"」』\n]*[”’"」』]/gu, '')
+    .replace(/\n/g, '。'));
+  const sentences = prose.split(/[。!?;]/u);
+  const offered = sentences.findIndex(sentence => {
+    const source = sentence.lastIndexOf(standard(target));
+    if (source < 0) return false;
+    const line = sentence.slice(source + target.length);
+    const at = line.lastIndexOf('递到');
+    return at > 0 && !negative.test(line) && names.every(name => line.slice(0, at).includes(name)) &&
+      ['你', hero].some(who => who && /^(?:的)?(?:面前|眼前|跟前)/u.test(
+        line.startsWith('递到' + who, at) ? line.slice(at + 2 + who.length) : ''));
+  });
+  if (offered < 0) return;
+  const rest = sentences.slice(offered).join('。');
+  if (!/(?:静候|等待|等着|等候)[^。,]{0,12}(?:表态|答复|回应|决定)/u.test(rest) ||
+      /接过|接下|接住|接到|接了|收下|收走|收好|收起|收进|收到|签收|拿过|拿走|拿到|落入|装进|放进|揣|入袋|入手|入库|入账|到账|交到[^。,]{0,12}手/u.test(rest)) return;
+  return target + '递到面前，仍在等候答复 · ' + names.join('、') + '，未接收，双方钱物未变';
+}
+
+// 一整套证物有时同时写了整叠移除和“一份”转移。只有物品原档已列明整套件数，
+// 正文又明确全数点交、点名封存且有同一接收方的实物收执，才按已声明的整叠扣减核对。
+// 仅调整候选事件的计量，背包、收执、原始指令、金额和双方交割校验照旧。
+function sealedEvidence(before: Row, next: Row, story: string, patch: VerifiedPatch, repairs: string[]) {
+  if (!Array.isArray(next.交易事件) || !next.交易事件.length || !Array.isArray(next.新增物品)) return;
+  const statements = standard(story).split(/[。！？!?｜|]/u);
+  if (!statements.some(s => !negative.test(s) && /(?:全套|全部|所有|整套)证(?:物|据)已[^。,]{0,32}(?:点交|移交|交接|交付)/u.test(s))) return;
+  const receipts = next.新增物品.map(object).filter(row => row.数量 === 1 && typeof row.名称 === 'string' &&
+    /收执|回执|收据/.test(row.名称) && story.includes(row.名称));
+  if (receipts.length !== 1) return;
+  const instructions = patch.operations.filter(op => op.op !== 'move' && op.path.startsWith('/交易事件'));
+  if (instructions.length !== next.交易事件.length || instructions.some(op => op.op !== 'insert' || op.path !== '/交易事件/-')) return;
+  for (const entry of next.交易事件.map(object)) {
+    const partner = entry.对方;
+    if (entry.类型 !== '转移' || entry.收到 || entry.货币 || entry.金额 || typeof partner !== 'string' || !partner ||
+        !Array.isArray(entry.交出) || entry.交出.length !== 1) continue;
+    const transfer = object(entry.交出[0]), id = transfer.编号;
+    if (transfer.数量 !== 1 || typeof id !== 'string' || !/^I_B1_\d+$/.test(id)) continue;
+    const old = object(object(before.背包)[id]), n = old.数量;
+    if (old.已锁定 || old.已装备 || old._已收纳 || old.锁定字段 ||
+        typeof n !== 'number' || !Number.isSafeInteger(n) || n <= 1 || object(object(next.背包)[id]).数量 !== 0 ||
+        !Array.isArray(old.标签) || !old.标签.some(tag => tag === '证据' || tag === '证物')) continue;
+    const name = old.名称;
+    if (typeof name !== 'string' || name.length < 2 ||
+        entries(before.背包).filter(([, row]) => row.名称 === name).length !== 1) continue;
+    const removal = patch.operations.filter(op => op.op !== 'move' && op.path.startsWith('/背包/' + id + '/'));
+    if (removal.length !== 1 || removal[0].op !== 'replace' || removal[0].path !== '/背包/' + id + '/数量' || removal[0].value !== 0) continue;
+    const batch = /^([一二两三四五六七八九十\d]+)([块枚个片件张份封本瓶支袋卷])/u.exec(String(old.效果 ?? ''));
+    if (!batch || cnNum(batch[1].replace(/两/g,'二')) !== n) continue;
+    const mentions = statements.filter(s => s.includes(standard(name)));
+    const counts = new RegExp('([一二两三四五六七八九十\\d]+)' + batch[2], 'gu');
+    if (mentions.some(s => negative.test(s) || reversed.test(s) ||
+        /部分|留[下存]|自留|留在|另有|退回|取回|仅交|只交|一半|其一|并非|未封存|未加封/.test(s) ||
+        [...s.matchAll(counts)].some(m => cnNum(m[1].replace(/两/g,'二')) !== n))) continue;
+    if (!mentions.some(s => s.includes(standard(partner)) && s.includes(standard(String(receipts[0].名称))) &&
+        /封存|加封|封缄/.test(s.slice(s.indexOf(standard(name)))))) continue;
+    transfer.数量 = n;
+    repairs.push('已按整套证物点交与封存收执核对 · ' + name + ' ×' + n + ' → ' + partner + '，整叠只交出一次');
+  }
+}
+
 // 仅为同一条已校验的扣减补全交接语义。无原操作不推断扣减；不改原回复、序号或交易金额。
 export function inferHandovers(before: Row, next: Row, narrative: string, patch: VerifiedPatch, repairs: string[], events?: readonly PanelEntry[]) {
+  sealedEvidence(before, next, narrative, patch, repairs);
   const deals = next.交易事件;
   if (!Array.isArray(deals) || deals.length || patch.operations.some(op => op.op !== 'move' && op.path.startsWith('/交易事件'))) return;
   for (const op of patch.operations) {

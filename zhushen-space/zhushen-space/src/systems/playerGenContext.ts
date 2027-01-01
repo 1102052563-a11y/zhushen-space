@@ -1,5 +1,6 @@
 import { usePlayer } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
+import { realmProfile } from './realmIdentity';
 
 /* 汇总主角当前处境，作「称号 / 成就」等手动生成按钮的 AI 上下文。
    纯函数、只读各 store 快照；忠于档案里的真实信息（身份/阶位/六维/所在世界/经历时间线），
@@ -18,10 +19,11 @@ export function buildPlayerGenContext(): string {
   const a = p.attrs;
   if (a) lines.push(`六维：力${a.str} 敏${a.agi} 体${a.con} 智${a.int} 魅${a.cha} 运${a.luck}`);
   if (p.personality) lines.push(`性格：${p.personality}`);
-  const world = m.worldName ? `${m.worldName}${m.worldTier ? `（${m.worldTier}）` : ''}` : '';
+  const realm = realmProfile(p.homeParadise, m.worldName, p.location);
+  const world = m.worldName ? `${realm.worldName}${m.worldTier ? `（${m.worldTier}）` : ''}` : '';
   if (world) lines.push(`当前所在世界：${world}`);
   if (m.worldTime) lines.push(`当前时间：${m.worldTime}`);
-  if (p.location) lines.push(`所处位置：${p.location}`);
+  if (realm.location) lines.push(`所处位置：${realm.location}`);
   if (p.background) lines.push(`出身背景：${String(p.background).slice(0, 500)}`);
   const deeds = Array.isArray(p.deedLog) ? p.deedLog.slice(-10) : [];
   if (deeds.length) {

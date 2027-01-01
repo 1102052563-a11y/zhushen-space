@@ -1,5 +1,6 @@
 import { entries, object, type Row } from './contextRows';
 import { INITIAL_TALENT_LEVEL } from '../skillLevelNorm';
+import { isRealmOpening } from '../realmIdentity';
 import type { VerifiedPatch } from './protocol';
 import { creationBackgroundParts, talentFields } from './heroFields';
 import { heroFields } from './profileReview';
@@ -9,7 +10,7 @@ import { MvuValidationError } from './validation';
 export function isMvuOpening(data: Row, input = '') {
   const turn = object(data.杂项)._累计回合;
   if (turn !== 0 && turn !== 1) return false;
-  if (/^#\s*[^\r\n]{1,40}[·・]开局(?:\s|$)/u.test(input.trimStart())) return true;
+  if (isRealmOpening(input)) return true;
   const world = object(data.世界);
   return !world.时间 && !world.名称 && String(object(data.主角档案).背景 ?? '').startsWith('【开局设定】');
 }

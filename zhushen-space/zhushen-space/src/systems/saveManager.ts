@@ -189,6 +189,13 @@ export function rollbackEvoDomains(snap: { turn: number; stores: Record<string, 
           const settings = useCosmos.getState().settings;
           useCosmos.setState({ news: [], eraHistory: [], eras: [], events: [], tracked: [], ...st,
             settings: { ...settings, ...st.settings, enabled: settings.enabled, mvuEnabled: settings.mvuEnabled } });
+        } else if (key === 'drpg-items') {
+          // 兑换资格与支付、入包一起回滚。演化回退不改变世界进出记录。
+          const worlds = decompressMaybe(snap.stores['drpg-worldrecord']);
+          const saved = worlds ? JSON.parse(worlds) : undefined;
+          const shelves = (saved?.state ?? saved)?.exchanges;
+          useItems.setState({ personalVault: [], shopBuybacks: [], shopOrders: [], ...st });
+          useWorldRecord.setState({ exchanges: Array.isArray(shelves) ? shelves : [] });
         } else (api as any).setState(st);
         restored.push(key);
       }
@@ -822,6 +829,20 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
       }
       const v = key === 'drpg-misc' && legacyMisc !== undefined ? legacyMisc : stores[key];
       if (typeof v === 'string') changes[key] = key === MVU_REPLAY_KEY ? v : mergeKeepApi(key, v);
+      else if (key === 'drpg-items') {
+        if (point?.missing.has(key)) { changes[key] = null; continue; }
+        // 旧档缺背包时保护现有物品和个人仓库，不能带入赎回凭据。缺世界志由 CLEAR_ON_MISSING 整体清除。
+        const current = gameStorage.getItem(key);
+        const plain = decompressMaybe(current);
+        if (plain) {
+          const live = JSON.parse(plain);
+          if (isRecord(live) && isRecord(live.state)) {
+            delete live.state.shopBuybacks;
+            const json = JSON.stringify(live);
+            changes[key] = isCompressed(current) ? compressWithMark(json) : json;
+          }
+        }
+      }
       else if (key === 'drpg-cosmos' && id !== UNDO_ID) {
         // 早期存档完全没有万族时，清除上一局的棋盘，保留本机路由和设置。
         changes[key] = mergeKeepApi(key, JSON.stringify({ version: 0, state: {

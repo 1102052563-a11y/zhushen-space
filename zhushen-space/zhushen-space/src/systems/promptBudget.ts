@@ -87,7 +87,7 @@ npc.set C1 {"12":"变化"} / npc.leave C3。fac 同理。territory 或 team 后�
 
 // 前缀只放稳定规则，避免角色血量、上轮总结等每轮变动的数据打断缓存。
 // 用户预设次序与宏求值顺序保持原样，仅对前端追加的区块分组。
-const dynamicTags = new Set(['剧情大总结', '在场NPC当前HPEP', '在场角色编号表', '其他契约者人口']);
+const dynamicTags = new Set(['剧情大总结', '在场NPC当前HPEP', '在场角色编号表', '其他契约者人口', '所属乐园']);
 const contextualTags = new Set([
   '叙事人称', '对主角态度四轴渐进',
   '四阶前禁真实属性', '五阶前禁深渊', '土著不知契约者', '当地货币报酬',

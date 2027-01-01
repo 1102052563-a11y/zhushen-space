@@ -4,6 +4,27 @@ import { attrCapForTier } from './derivedStats';
 
 const descriptions = { 外观: 'appearance', 状态: 'status', 位置: 'location', 地点: 'location' } as const;
 
+/** 有些回复在奖励指令之后另附纯人物状态。只合并无重叠的描述字段，
+ * 不能把第二份奖励、未知指令、残缺块或同名覆盖混进合法的结算。 */
+export function mergeReturnDescription(text:string) {
+  if (!text.includes('<世界结算>') || text.match(/<\/?state>/gi)?.length!==4) return text;
+  const parts=[...text.matchAll(/<state>([\s\S]*?)<\/state>/gi)];
+  if (parts.length!==2) return text;
+  const [pay,extra]=parts;
+  if (pay.index!<text.indexOf('</世界结算>') || /[<>]/.test(pay[1]+extra[1])) return text;
+  const lines=extra[1].split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if (!lines.length || lines.length>3) return text;
+  const seen=new Set<string>();
+  for (const line of lines) {
+    const m=/^character\.B1\.(location|status|appearance)\s*=\s*"[^"\\<>=]*"$/.exec(line);
+    if (!m || seen.has(m[1]) || new RegExp('B1\\.'+m[1]+'\\b').test(pay[1]) ||
+        /(?:位置|地点|状态|外观)\s*=/.test(pay[1])) return text;
+    seen.add(m[1]);
+  }
+  return text.slice(0,pay.index)+'<state>'+pay[1].trimEnd()+'\n'+lines.join('\n')+'\n</state>'+
+    text.slice(pay.index!+pay[0].length,extra.index)+text.slice(extra.index!+extra[0].length);
+}
+
 /** 仅供已校验的结算卡入账使用。原始回复、显示文本及普通回合不经过这份转换。 */
 export function normalizeSettlementState(text: string): string {
   if (!/<世界结算>[\s\S]+?<\/世界结算>/.test(text) || /<system-warning\b/i.test(text) ||

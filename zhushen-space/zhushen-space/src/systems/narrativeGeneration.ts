@@ -12,7 +12,7 @@ import { captureBackground } from './backgroundTasks';
 import { flushChatWrites } from './chatDb';
 import type { ChatMessage } from './chatMessage';
 import { narrativeCheckpoints, validateNarrative, isNarrativeDraft, narrativeDraft, type NarrativeClaim } from './narrativeCheckpoint';
-import { displayNarrative, parseNarrativeReply, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
+import { displayNarrative, parseNarrativeReply, worldEntryHeaderOnly, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
 import { checkNarrativeSignal, sendNarrativeRequest, type NarrativeMessage } from './narrativeRequest';
 import { readRecoverableStory } from './narrativeRecovery';
 import { updatePreview } from './narrativeStream';
@@ -124,7 +124,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     timing.visible();
     setNarrativePhase('正在生成正文…');
   };
-  const action = request.mvuInput ?? checkpoint?.snapshot.userText ?? '';
+  const action = request.mvuInput ?? request.mvuUpdate?.input ?? checkpoint?.snapshot.userText ?? '';
   const promptTask = narrateOnly ? 'branchNarrative' : requestsSettlement(action) ? 'settlement' : 'narrative';
   const details = {
     label: narrateOnly ? '分支正文' : promptTask === 'settlement' ? '世界结算' : '正文生成',
@@ -279,6 +279,11 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     if (!narrateOnly) timing.storyComplete();
     const parsed = parseNarrativeReply(reply, mvu, jointMvu);
     details.reply = parsed.text;
+    if (worldEntryHeaderOnly(action, parsed.text)) {
+      // 只撤回未提交的网页预览。桌面继续保留原检查点，重试沿用这次投放。
+      provisionalId = streamId;
+      throw Error('入场正文未完成，只收到投放信息。本轮未结算，请重试正文。');
+    }
     traceId = receivedGeneration({ ...details, finish, ms: Date.now()-started });
     if (narrateOnly) {
       apiDebugLog.finish(narrLogId, raw, true, undefined, { usage });

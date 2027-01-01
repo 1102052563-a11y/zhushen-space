@@ -128,7 +128,7 @@ export function createNarrativePublication(ctx: Publication) {
       rememberDeliveries(opening,captureTurnValues(),lastUserInputRef.current,text);
     }
     if (returning) {
-      account?.verify(captureTurnValues);
+      account?.verify(captureTurnValues, book.turn);
       const notice = returns?.notice();
       if (notice) onStateCommit(() => setItemRecoverNotice(notice));
       const before = captureTurnValues();

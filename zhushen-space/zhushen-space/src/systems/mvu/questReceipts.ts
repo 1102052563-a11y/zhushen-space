@@ -102,6 +102,8 @@ export function filterQuestReceipts(before: Data, after: Data, input: string, st
   if (!fresh.length && !additions.length) return;
   const action = compact(input.split(/\n(?:【(?:本轮判定|检定|行动检定|系统盲骰|D20|骰点)|<dice\b)/i)[0]);
   const narrative = compact(story);
+  // 世界选择卡的支线栏仅供预览。入场时，模型可能将尚未出现的候选任务和主线一起提交。
+  const previews = /^【进入世界[：:]/.test(input.trimStart()) && /(?:^|\n)支线任务[：:]/.test(input);
   const optional = (q: Data) => !q._职业任务 && !/主线|强制|职业|紧急/.test(String(q.类型 ?? '') + String(q.状态 ?? ''));
   const names = new Set([...additions, ...fresh.map(k => tasks[k])].map(row).filter(optional).map(q => q.名称));
   const singleRefusal = names.size === 1 && /^(?:我|我决定)?(?:拒绝|谢绝)(?:这|那|该)?(?:份|个|项|条)?(?:隐藏|支线)?(?:任务|委托)(?:[,。!]|$)/.test(action)
@@ -115,6 +117,11 @@ export function filterQuestReceipts(before: Data, after: Data, input: string, st
     }
     const label = compact(name);
     if (!label || !optional(q)) return true;
+    if (previews && q.类型 === '支线' && !narrative.includes(label) &&
+        !/(?:已接取|已接受|已承接|已接下|接受了|接下了|承接了|接取了)(?:该|这项|此)?(?:支线|委托)/.test(narrative)) {
+      repairs.push('入场支线仍在预览，正文没有接取记录，未加入任务栏');
+      return false;
+    }
     const choice = decision(action, label);
     if (!singleRefusal && !pending.test(compact(String(q.状态 ?? ''))) &&
         choice !== false && decision(narrative, label) !== false) return true;

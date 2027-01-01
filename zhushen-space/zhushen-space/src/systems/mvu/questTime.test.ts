@@ -2,6 +2,16 @@ import { expect, it } from 'vitest';
 import { questDeadlineText } from '../questRings';
 import { questDeadline } from './questTime';
 
+it('同一渡口的首日到第五日可用相同时分，显示实际日差，保留原始日期', () => {
+  const start = '原生世界·烽火渡口 首日 17:30', end = '原生世界·烽火渡口 第五日 17:30';
+  expect(questDeadline(start, end, 'T_13')).toBe(end);
+  expect(questDeadlineText(start, end)).toBe(questDeadlineText(start.replace('首日', '第一日'), end));
+  expect(questDeadlineText(start, end)).toContain('剩4天');
+  for (const bad of [start, '17:00', end.replace('烽火渡口', '旧港'), start.replace('首日','第一日')])
+    expect(() => questDeadline(start, bad, 'T_13')).toThrow('截止时间');
+  expect(() => questDeadline(end, start.replace('17:30','18:15'), 'T_13')).toThrow('截止时间');
+});
+
 it('未标日历的地点时钟保留次日截止，倒计时算入跨过的午夜', () => {
   const start = '雾城1·城外驿站 19:03', end = '雾城1·城外驿站 次日01:00';
   expect(questDeadline(start, end, 'T_1')).toBe(end);

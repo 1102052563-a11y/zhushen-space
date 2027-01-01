@@ -1,4 +1,6 @@
 import { isMainQuest, useMisc } from '../store/miscStore';
+import { usePlayer } from '../store/playerStore';
+import { mentionsRealm } from './realmIdentity';
 import { useWorldRecord } from '../store/worldRecordStore';
 import type { ChatMessage } from './chatMessage';
 import { parseWorldTime } from './evoGuard';
@@ -57,7 +59,7 @@ export function recordFirstWorldVisit(before: ReturnType<typeof useMisc.getState
     t.miscCreatedTurn === entryTurn && t.addedAt > boundary);
   if (!main || (entering && before.tasks.some(t => t.id === main.id))) return;
   const story = entering ? narrative : previousStory?.();
-  if (!story || (!entering && !isHomeWorld(story)) || !landed(story, name)) return;
+  if (!story || (!entering && !mentionsRealm(story, usePlayer.getState().profile.homeParadise)) || !landed(story, name)) return;
   const id = records.activateWorld({ name, tier: at.worldTier, turn: entryTurn, worldTime: time });
   // 主线先于本次补记写入。沿用 setTime 的入场边界，否则结算会把已登记的任务算到上一次行程。
   records.updateRecord(id, { entryTimestamp: boundary });

@@ -19,6 +19,7 @@ import { serializeEconomyForEvo } from './economy';
 import { StateTransactionError } from './stateTransaction';
 import { settleWorldEvolution } from './worldEvolutionSettlement';
 import { usePlayer } from '../store/playerStore';
+import { realmProfile } from './realmIdentity';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { previousWorldStory } from './standardWorldVisit';
 import { stripStateBlocks } from './stateParser';
@@ -36,14 +37,14 @@ import { completeEvolutionCommands, evolutionReply, type EvolutionContext } from
 import { weatherCssRule, weatherRule } from './weatherEvolution';
 
 const MISC_HOME_TIME_RULE = `
-【回归乐园·时间一致】当主角身处轮回乐园/专属房间（任务间歇或已回归）时，**世界时间(worldTime / current_world_time) 必须与轮回历(paradiseTime) 完全一致**，并把 worldName 设为「轮回乐园」或「轮回乐园·专属房间」。绝不要把上一个任务世界的时间（如 1943 年）继续留在世界时间里。
+【回归乐园·时间一致】主角在任一乐园枢纽（任务间歇或已回归）时，世界时间与轮回历完全一致。世界名沿用当前枢纽名，房间和设施只作地点。回归时按主角所属乐园填写，不保留旧任务世界的时间。
 【世界名·全程稳定·铁则（治"主线完成后又冒新任务/结算不识别已完成主线"）】\`timeLocation.worldName\` 只写**这个任务世界本身的名字**、从进入到结算**全程保持一字不变**（如"甲铁城的卡巴内瑞"、"海贼王·马林梵多"）。**绝不要把子地点/区域/场景写进 worldName**——主角在世界里移动到新城区/据点/副本（如 甲铁城→金刚郭、马林梵多→顶上战场）时，worldName **照旧不动**，具体位置写进【世界大事】的地点或正文即可。系统靠 worldName 判定"是否进入了新世界"，worldName 一漂移就会被误判成进新世界、乱规划新主线、还会把已完成主线漏出结算。仅当主角**真正被投放进另一个完全不同的衍生世界**时，worldName 才换。`;
 
 const WORLD_EVENT_LOCATION_RULE = `
 【世界大事·地点写"全路径"（含所处世界）】addWorldEvent / updateWorldEvent 的「地点」字段一律写成**从所处世界开始的完整层级路径**：所处世界 → 大区域/城市 → 建筑/场所 → 具体位置，层级用空格或「·」分隔。
 - 正例：「生化危机2 浣熊市 警察局 二楼回廊」「武侠世界 洛阳 听雨楼 三层雅间」「霍格沃茨 城堡 八楼 有求必应屋」。
 - 反例（禁止）：只写「二楼回廊」「警察局」这种缺了所处世界与上级、孤零零的地点。
-- 当前所处世界见【当前世界】；身处轮回乐园/专属房间时，世界就写「轮回乐园」。`;
+- 当前所处世界见【当前世界】，在其他乐园作客不修改主角归属。`;
 
 const MISC_WEATHER_RULE = `
 【天气】${weatherRule}
@@ -165,7 +166,9 @@ export function createWorldEvolution(ctx: WorldContext) {
     if (!quest && enabledEntries.length === 0) { console.warn('[Misc] 无启用的预设条目，跳过杂项演化'); return; }
     const round = M.worldRevision + 1;
     const playerName = usePlayer.getState().profile.name || '主角';
-    const tlRow = `${M.worldName || '轮回乐园'} ${M.worldTime || M.paradiseTime || ''}`.trim();
+    const profile = usePlayer.getState().profile;
+    const realm = realmProfile(profile.homeParadise, M.worldName, profile.location);
+    const tlRow = `${realm.worldName} ${M.worldTime || M.paradiseTime || ''}`.trim();
     const playerTier = usePlayer.getState().profile.tier || '';
     // 两组共享一本图鉴，不重复发送总纲。
     const miscCodexInjection = (() => {
@@ -182,14 +185,14 @@ export function createWorldEvolution(ctx: WorldContext) {
       .replaceAll('${user_input}', '')
       .replaceAll('${current_paradise_time}', M.paradiseTime || '（未设定）')
       .replaceAll('${current_world_time}', M.worldTime || '（未设定）')
-      .replaceAll('${current_world_name}', M.worldName || '轮回乐园')
+      .replaceAll('${current_world_name}', () => realm.worldName)
       .replaceAll('${weather}', M.weather || '（未设定）')
       .replaceAll('${current_tasks}', quest ? serializeTasks(quest.promptTasks) : '（关闭）')
       .replaceAll('${world_events}', serializeEvents(M.worldEvents))
       .replaceAll('${next_available_task_id}', quest ? M.nextTaskId() : '（关闭）')
       // ── 原版 13 条规则里残留的占位符──
       .replaceAll('${current_time}', M.worldTime || M.paradiseTime || '（未设定）')
-      .replaceAll('${current_location}', usePlayer.getState().profile.location || M.worldName || '（未设定）')
+      .replaceAll('${current_location}', () => realm.location || realm.worldName)
       .replaceAll('${time_location_row}', tlRow || '（未设定）')
       .replaceAll('${world_map_pois}', '')
       .replaceAll('${current_scene_map}', '')
@@ -215,7 +218,7 @@ export function createWorldEvolution(ctx: WorldContext) {
         + `\n\n【当前经济气候】\n${serializeEconomyForEvo(M.economy)}`)
       + divinationInjection()
       + causalWeightInjection()
-      + `\n\n【当前世界】：${M.worldName || '轮回乐园'}`
+      + `\n\n【当前世界】：${realm.worldName}\n【主角归属】${realm.name}。回归居所为${realm.name}·${realm.room}。`
       + `\n【本世界·其他契约者人口（据此按【契约者人口·时间演化】维护 contractors(...)）】：${isHomeWorld(M.worldName || '') ? '（当前在乐园/枢纽·不维护）' : (M.contractors?.count ? `现存约 ${M.contractors.count} 人${M.contractors.note ? `·${M.contractors.note}` : ''} —— 据本轮流逝的世界时间与正文合理增减(陨落/离场/新来)并更新` : '（尚未初始化 —— 若本轮进入/已在任务世界，请按世界志契约者分布或世界体量给出初值 contractors(N,"分布")）')}`
       + `\n【已确立真相清单·当前（用 truths([...]) 覆盖式维护，规则见下）】：${(M.truths ?? []).length ? (M.truths ?? []).map((t, i) => `${i + 1}.${t}`).join('；') : '（空——出现身份秘密/誓言/世界铁律/重大死亡类硬事实时开始建档）'}`
       // 🛤 原著路线：把本站剧本+苏晓轨道给杂项 AI 参照，并追加 canon* 状态维护指令（不在站内世界则两个 builder 返回空、整块不加）

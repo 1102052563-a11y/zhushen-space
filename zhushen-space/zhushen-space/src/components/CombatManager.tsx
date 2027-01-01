@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useCombat } from '../store/combatStore';
+import { usePlayer } from '../store/playerStore';
+import { realmIdentity } from '../systems/realmIdentity';
 import { buildCombatant, assembleBattle } from '../systems/combatEngine';
 import { readCombatTelemetry, telemetrySummary } from '../systems/combatTelemetry';
 import ApiRoutePicker from './ApiRoutePicker';
@@ -55,6 +57,7 @@ export default function CombatManager() {
   const [training, setTraining] = useState(false);
 
   function startTest() {
+    const home = realmIdentity(usePlayer.getState().profile.homeParadise);
     if (battleActive) { setTestMsg('已有战斗进行中'); return; }
     const b1 = buildCombatant('B1', 'player');
     const enemy = buildCombatant('combat_test_dummy', 'enemy', {
@@ -63,7 +66,7 @@ export default function CombatManager() {
     });
     const battle = assembleBattle(
       { B1: b1, combat_test_dummy: enemy },
-      { rules: 'duel-v2', reason: '试炼场切磋', location: '轮回乐园·试炼场', endConditions: ['击败试炼傀儡'] },
+      { rules: 'duel-v2', reason: home.trial + '切磋', location: home.name + '·' + home.trial, endConditions: ['击败试炼傀儡'] },
       config.manualAllyControl,
     );
     battle.log = [{ id: `clog_open_${Date.now()}`, round: 0, type: 'opening', text: '', narration: '试炼傀儡缓缓抬起手臂，战斗开始。', timestamp: Date.now() }];

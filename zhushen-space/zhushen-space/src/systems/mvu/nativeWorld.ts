@@ -12,7 +12,7 @@ import { different, row, type Data } from './nativePatch';
 import { hiddenQuestType, markMainChain, pendingHandoff, questNameKey, sideQuestNames } from './questChain';
 import { newMissionPenalty } from '../paradiseMission';
 import { seedMainRoute } from './questGuide';
-import { nativeQuestStep } from './quests';
+import { checkQuestDeclaration, nativeQuestStep } from './quests';
 
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
 const str = (v: unknown) => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
@@ -158,6 +158,7 @@ function writeTasks(before: Data, after: Data) {
       penalty: '', reward: '', addedAt: Math.max(Date.now(), live.lastWorldSettleAt + 1), worldName,
     }) };
     strings(task, prior, data, taskFields);
+    if (!existing) task.penalty = checkQuestDeclaration(data) ?? task.penalty;
     if (prior.类型 !== data.类型) {
       task.hiddenQuest = hiddenQuestType(data.类型);
       task.kind = task.hiddenQuest ? '支线' : str(data.类型) as MiscTask['kind'];

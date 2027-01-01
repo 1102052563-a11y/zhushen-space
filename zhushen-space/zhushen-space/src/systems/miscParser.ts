@@ -1,5 +1,6 @@
 import { useMisc, isMainQuest, mergeRings, type MiscTask, type ArchivedTask, type WorldEvent, type QuestRing } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
+import { newMissionPenalty } from './paradiseMission';
 import { currentQuestRing, questRings, ringLabel } from './questRings';
 import { isCosmosTaskCopy } from './cosmosQuest';
 import { isHomeWorld } from './playerVitals';
@@ -581,6 +582,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     if (reason) { reject('驳回新建「' + task.name + '」：' + reason); continue; }
     task.addedAt = Math.max(task.addedAt, boundary + 1);
     if (M.turnCount > 0) task.miscCreatedTurn = M.turnCount;
+    newMissionPenalty(task, live.worldName);
     M.upsertTask(task);
     if (isTerminalTaskStatus(task.status)) M.settleTask(id, task.status);
     if (typeof event === 'string') opts.consumed?.add(event);
@@ -608,12 +610,6 @@ function activeGoal(t: MiscTask): string {
   }
   return t.desc || t.name;
 }
-/* 下一环提示（最小 idx 的 planned 环；优先 hint，退回 goal）*/
-function nextRingHint(t: MiscTask): string {
-  if (!Array.isArray(t.rings)) return '';
-  const p = questRings(t).filter((r) => r.status === 'planned').sort((a, b) => a.idx - b.idx)[0];
-  return p ? (p.hint || p.goal || '') : '';
-}
 /* 环进度 "第N/共M环"（无 rings 返回空）*/
 function ringProgress(t: MiscTask): string {
   if (!Array.isArray(t.rings) || !t.rings.length) return '';
@@ -630,17 +626,21 @@ export function serializeTasks(tasks: MiscTask[]): string {
   if (tasks.length === 0) return '（无进行中任务）';
   return tasks.map((t) => {
     const prog = ringProgress(t);
+    const active = activeRing(t);
+    const penalty = active?.penalty?.trim() || (!active?.optional && t.penalty?.trim());
     const head =
       `${t.id}｜[${t.prof ? '职业' : t.kind ?? '支线'}]${t.locked ? '🔒' : ''}${t.name}｜${t.status}` +
       (prog ? `｜${prog}` : '') +
-      `｜${activeGoal(t)}` +
+      (t.awaitingNextRing && !active ? '｜已验收，等待续环' : `｜${activeGoal(t)}`) +
+      (penalty ? `｜${active?.penalty?.trim() ? '本环惩罚' : '任务失败条款'}:${penalty}` : '') +
       (t.startTime || t.endTime ? `｜${t.startTime || '—'}~${t.endTime || '—'}` : '') +
       (t.progress ? `｜近况:${t.progress}` : '');
     if (!Array.isArray(t.rings) || !t.rings.length) return head;
     const ringsStr = questRings(t)
       .slice()
       .sort((a, b) => a.idx - b.idx)
-      .map((r) => `  环${r.idx}[${r.status}] ${r.goal}${r.hint ? `（提示:${r.hint}）` : ''}`)
+      .map((r) => `  环${r.idx}[${r.status}] ${r.goal}` +
+        (r.status === 'done' ? (r.summary ? '（成果:' + r.summary + '）' : '') : (r.hint ? '（提示:' + r.hint + '）' : '')))
       .join('\n');
     return head + (t.finale ? `\n  终局: ${t.finale}` : '') + '\n' + ringsStr;
   }).join('\n');
@@ -681,6 +681,9 @@ export function serializeQuestsForNarrative(
   opts: { sideCap?: number; sceneText?: string; mvu?: boolean; input?: string; recent?: string[] } = {},
 ): string {
   const sideCap = opts.sideCap ?? 3;
+  const world = useMisc.getState().worldName;
+  tasks = tasks.filter(t => !t.frozenByRecord && t.frozenAt == null && !isTerminalTaskStatus(t.status) &&
+    (!t.worldName || sameWorld(t.worldName, world)));
   const mains = tasks.filter((t) => isMainQuest(t));
   let sides = tasks.filter((t) => !isMainQuest(t));
   // 相关性：与当前场景(地点/在场NPC)关键词重合优先，否则按最近优先
@@ -712,30 +715,34 @@ export function serializeQuestsForNarrative(
       const nextGreedy = greedy.find((r) => r.status === 'planned');
       const prog = ringProgress(t);
       const ar = activeRing(t);
-      if (opts.mvu && !ar && t.awaitingNextRing) {
-        const last = rings.at(-1);
+      const prior = rings.filter(r => r.status === 'done' && (!ar || r.idx < ar.idx)).sort((a,b) => b.idx - a.idx)[0];
+      if (!ar && t.awaitingNextRing) {
+        const last = prior;
         lines.push(`【${t.name}】已验收第${last?.idx ?? 1}环，等待续环。承接成果${last?.summary ? '「' + last.summary + '」' : ''}，勿重复验收或发奖。`);
-        if (!t.locked && !t.prof) lines.push(`  · 本轮交代“主线《${t.name}》第${(last?.idx ?? 1) + 1}环已开启”，写明具体行动和验收条件。`);
+        if (!t.locked && !t.prof) lines.push(opts.mvu ? `  · 本轮交代“主线《${t.name}》第${(last?.idx ?? 1) + 1}环已开启”，写明具体行动和验收条件。` :
+          '  · 按原主线未完成部分衔接，仅在正式发布时交代具体目标和验收条件。');
         else lines.push('  · 路线已锁定，不追加目标。');
-      } else if (opts.mvu && !ar && forcedAllDone && !nextGreedy) {
+      } else if (!ar && forcedAllDone && !nextGreedy) {
         lines.push(`【${t.name}】已验收公开目标。核对终局，勿重做旧环。若未达终局且路线未锁定，只承接新目标。`);
       } else if (forcedAllDone && nextGreedy && !inGreedy) {
         // 选择点：强制环全清＝主线已达成；给"见好就收 / 继续赌(贪婪环)"的抉择
         lines.push(`【${t.name}】✅ 主线已达成（强制环全清，可安全离场结算）。`);
         lines.push(`  · ⚖ 选择点：见好就收离场 / 接受隐藏委托·继续赌——贪婪环奖励预览：${nextGreedy.reward || '跳一大档的超额奖励'}；难度陡增、失败仅损失该额外奖励。把选择权交给主角、别替他决定。`);
       } else {
-        const arType = ar?.optional ? '贪婪环(可选·失败仅丢本环额外奖励)' : '强制环(必经·失败=死亡或重罚)';
+        const arType = ar?.optional ? '贪婪环(可选·失败仅丢本环额外奖励)' : '强制环(必经)';
         lines.push(`【${t.name}】${prog ? prog + '：' : ''}[${ar ? arType : '主线'}] 当前环目标 → ${activeGoal(t)}`);
+        if (ar?.hint && ar.hint !== ar.goal) lines.push('  · 本环提示（仅按已揭示内容推进）：' + ar.hint);
+        if (prior?.summary) lines.push('  · 上环成果：' + prior.summary);
+        if (ar?.endTime || t.endTime) lines.push('  · 截止：' + (ar?.endTime || t.endTime));
+        if (t.locked || t.prof) lines.push('  · 路线已锁定，只推进原有目标，不新增或改写分环。');
         if (ar?.reward) lines.push(`  · 本环奖励：${ar.reward}`);
-        if (ar?.penalty) lines.push(`  · 本环惩罚：${ar.penalty}`);
-        const hint = nextRingHint(t);
-        if (hint) lines.push(`  · 完成本环后下一环走向：${hint}`);
+        const penalty = ar?.penalty?.trim() || (!ar?.optional && t.penalty?.trim());
+        if (penalty) lines.push('  · ' + (ar?.penalty?.trim() ? '本环惩罚' : '主线失败条款') + '：' + penalty);
+        else if (!ar?.optional) lines.push('  · 未公示失败条款，不补罚。');
+        const next = rings.find(r => ar && r.idx === ar.idx + 1 && r.status === 'planned');
+        if (next && !next.optional && next.hint) lines.push('  · 完成本环后下一环走向（达标前保密）：' + next.hint);
+        else if (next && !next.optional && !opts.mvu) lines.push('  · 完成本环后下一环走向（达标前保密）：' + next.goal);
         if (opts.mvu) {
-          const prior = rings.find(r => ar && r.idx === ar.idx - 1 && r.status === 'done');
-          if (prior?.summary) lines.push('  · 上环成果：' + prior.summary);
-          if (ar?.endTime || t.endTime) lines.push('  · 截止：' + (ar?.endTime || t.endTime));
-          if (t.locked || t.prof) lines.push('  · 路线已锁定，只推进原有目标，不新增或改写分环。');
-          const next = rings.find(r => ar && r.idx === ar.idx + 1 && r.status === 'planned');
           if (ar && !ar.optional && next?.optional) {
             lines.push('  · 本环达成后由玩家决定是否继续可选环，不替玩家接取。');
           } else if (!ar?.optional && (next || (!t.locked && !t.prof && (ar?.idx ?? 1) < 12))) {
@@ -751,7 +758,7 @@ export function serializeQuestsForNarrative(
         }
       }
       if (t.progress) lines.push(`  · 上回合推进：${t.progress}`);
-      if (t.finale) lines.push(`  · 终局(高潮)：${t.finale}`);
+      if (t.finale) lines.push(`  · 终局(未揭示前保密)：${t.finale}`);
     }
   }
   if (sides.length) {

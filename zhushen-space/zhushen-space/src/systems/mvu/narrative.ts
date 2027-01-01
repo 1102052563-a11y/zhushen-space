@@ -14,6 +14,7 @@ import { planFactions } from './factions';
 import { planTrades } from './trades';
 import { inferHandovers } from './handover';
 import { protectOutfit } from './outfitChanges';
+import { rescueMaterialHold, rescueTransferHold } from './rescueMaterial';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import type { ChatMessage } from '../chatMessage';
 import { displayNarrative } from '../narrativeOutput';
@@ -472,6 +473,38 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const first = messageOf(error);
       // 分组隔离会把缺失整张表的首轮误判为无变化，也可能丢弃整个不合格的新人。
       if (opening) return fail(first, [issue(600, first)]);
+      if (lenient && relaxed && separate && !retried && !source.reroll && !context?.preview && !facilityGranted.length) {
+        const hold = rescueMaterialHold(ops, current.data, storyFacts(narrative), input, error, attempt);
+        if (hold) {
+          const paths = hold.held.map(i => split.paths[i]).join('、');
+          hold.result.issues = [issue(300, paths + ' · 救援用材未核实整件消耗，保留原库存待核对', '跳过', hold.held),
+            ...(hold.result.issues ?? [])];
+          return hold.result;
+        }
+        const gift = rescueTransferHold(ops, current.data, storyFacts(narrative), input, error);
+        if (gift) {
+          const kept = ops.map((_,i) => i).filter(i => !gift.held.includes(i));
+          const notice = issue(300, '对方背包未找到同名「' + gift.name + '」，未入包、未扣对方库存，交接待核对', '跳过', gift.held);
+          try {
+            const plan = attempt(kept);
+            plan.issues = [notice, ...(plan.issues ?? [])];
+            return plan;
+          } catch (other) {
+            // 无关新人物的档案字段也可能有误。仍由原分组判定，所有序号指向原始请求；
+            // 只要任务或其余任何一个校验未通过，就退回未拆分的原始处理。
+            if (gift.cast.length) {
+              const rest = partition(kept.map(i => grouped[i]), current, '', '');
+              const groups = rest.groups.map(g => ({ ...g, indices: g.indices.map(i => kept[i]) }));
+              const retry = isolate({ ...split, groups }, messageOf(other), attempt, strict);
+              if (retry.result && retry.issues.every(e => e.code === 'MVU-400' &&
+                  e.indices?.length && e.indices.every(i => gift.cast.includes(i)))) {
+                retry.result.issues = [notice, ...retry.issues, ...(retry.result.issues ?? [])];
+                return retry.result;
+              }
+            }
+          }
+        }
+      }
       const { result, issues } = isolate(split, first, attempt, strict);
       if (result) {
         result.issues = [...issues, ...(result.issues ?? [])];

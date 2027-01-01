@@ -1,4 +1,5 @@
 import { useComposer } from '../store/composerStore';
+import { SettlementExchange } from './WorldExchange';
 import { isAtLeast } from '../systems/settlementGrade';
 import { actualLines, hasGradeDetails, rewardDetails, type PostedSettlement } from '../systems/settlementView';
 import type { WorldSourceEntry } from '../systems/worldSource';
@@ -160,6 +161,7 @@ export function WorldSettlement({ receipt, record, latest }: {
       </button>}
       {receipt.notes.length > 0 && <div className="ws-notes">{receipt.notes.map((line, i) => <p key={i}>{String(line)}</p>)}</div>}
     </div>
+    {receipt.exchangeId && <SettlementExchange exchangeId={receipt.exchangeId} />}
     <Calculation plan={p} />
     {record && <details className="ws-fold">
       <summary>剧情记录<small>实际到账以清算实收为准</small></summary>

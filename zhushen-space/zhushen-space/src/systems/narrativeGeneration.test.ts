@@ -265,6 +265,67 @@ it.each([true, false])('MVU 拒答保留原回复和重试点，成功重试后�
   expect(finish).toHaveBeenCalledOnce();
 });
 
+const entryOnly = [
+  '> **【时间结算块｜固定放开头】**', '> 投放时间：小镇 第一日 10:00',
+  '> 所属乐园：天启乐园', '> 任务期限（本世界绝对时刻）：第三日 10:00｜剩余两日',
+  '> （临界：无）', '', '---', '', '### 【📜天启终端】', '', '- **所属归属**：天启乐园（契约者人数：2名）',
+].join('\n');
+
+it.each(['常规','联合','独立'])('%s 入场仅投放栏，200 stop 也不触发变量或结算，原检查点补到短正文可重试一次', async mode => {
+  const { run, session, read, request, finish, discard } = setup(true);
+  const action = '【进入世界：小镇】\n主线任务：守住渡口。';
+  const row = session.rows()[0];
+  row.content = action;
+  const snapshot = request.checkpoint!.snapshot;
+  snapshot.userText = action;
+  snapshot.anchorHash = anchorHash(row);
+  const separate = mode === '独立';
+  const ep = { ...useSettings.getState().api, baseUrl:'variable', apiKey:'mock' };
+  if (mode !== '常规') {
+    const messages = insertMvuPrompt([{role:'system',content:'规则'},{role:'user',content:action}],action,separate);
+    const split = splitMvuRequest(messages,action,separate ? [ep] : undefined);
+    snapshot.messages = messages;
+    Object.assign(request,{mvu:true, mvuUpdate:split.mvuUpdate, outMessages:split.story});
+  }
+  request.useStream = !separate;
+  const code = '<UpdateVariable><Analysis>无变化。</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  const variable = vi.spyOn(api,'apiChatFallback').mockResolvedValue({content:code,api:ep});
+  const reply = entryOnly + (mode === '联合' ? '\n' + code : '');
+  read.mockImplementationOnce(async (_, options) => {
+    options.preview?.(reply);
+    options.finish?.('stop');
+    return {raw:reply,reply,aborted:false,usage:undefined};
+  });
+  await expect(run()).rejects.toThrow('入场正文未完成');
+  expect(generationLog.snapshot()[0]).toMatchObject({stage:'响应',status:200,problem:expect.stringContaining('入场正文未完成')});
+  expect(variable).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.pendingId()).toBe('retry');
+  expect(finish).not.toHaveBeenCalled();
+  expect(discard).not.toHaveBeenCalled();
+  const raw = entryOnly + '\n雨停了。' + (mode === '联合' ? '\n'+code : '');
+  read.mockResolvedValueOnce({raw,reply:raw,aborted:false,usage:undefined});
+  await run();
+  expect(variable).toHaveBeenCalledTimes(separate ? 1 : 0);
+  expect(session.publish).toHaveBeenCalledOnce();
+  expect(finish).toHaveBeenCalledOnce();
+});
+
+it('无检查点时入场失败收回临时楼层，普通问答仍能显示相同的表头',async() => {
+  const {run, session, request, read} = setup();
+  request.mvuInput = '【进入世界：小镇】';
+  const reply = entryOnly + '\n<state>乐园币 += 1</state>';
+  read.mockImplementationOnce(async (_, {preview}) => {
+    preview?.(reply);
+    return {raw:reply,reply,aborted:false,usage:undefined};
+  });
+  await expect(run()).rejects.toThrow('入场正文未完成');
+  expect(session.rows().map(r=>r.role)).toEqual(['user']);
+  request.mvuInput = '请展示上次【进入世界：小镇】的投放信息。';
+  read.mockResolvedValueOnce({raw:entryOnly,reply:entryOnly,aborted:false,usage:undefined});
+  await expect(run()).resolves.toBe(entryOnly);
+});
+
 it.each(['success', 'failed', 'cancel', 'nonstream'] as const)('独立 MVU 等正文完成才发变量请求，不带旧楼或正文里的代码 %s', async outcome => {
   const { run, session, read, request, finish } = setup(true);
   const messages = insertMvuPrompt([{ role: 'system', content: '旧楼' }, { role: 'user', content: '向北' }], '向北', true);

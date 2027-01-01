@@ -1,4 +1,6 @@
 import { closeStoryWorld } from './storyMemory/actions';
+import { realmIdentity } from './realmIdentity';
+import { missionApproach } from './paradiseMission';
 import { cosmosWorldContext } from './cosmosConsequences';
 import { entryCorrections, revisedCardFields, snapshotWorldCard } from './worldCardSnapshot';
 import { drawDescription } from './worldShuffle';
@@ -78,7 +80,7 @@ function previousVisit() {
     .sort((a, b) => (b.departureTimestamp ?? 0) - (a.departureTimestamp ?? 0))[0];
 }
 
-export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
+export function worldEntryText(world: WorldOption, opts?: EntryQuests, inherited = false): string {
   const lines: string[] = [`【进入世界：${world.name}】`];
   lines.push('【入场范围】按本次世界卡确定身份、地点和主线。旧世界的临时职业、伪装和已结束的主线只作经历，不延续、不再发奖。仅续接本次明确继承的未完任务。保留正式职业和实际持有的装备、补给及奖励。已卸下仍在背包的装备随身带入。上个世界的寄存或遗留叙述与持有清单冲突时以当前清单为准，禁止跨世界补删、补发或追扣。旧世界的过期凭证与当地钥匙在此无通行或开锁效力，不据此删除背包实物。');
   if (world.worldType)   lines.push(`类型：${world.worldType}`);
@@ -100,6 +102,13 @@ export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
   if (world.entryPoint)  lines.push(`\n切入点：\n${world.entryPoint}\n从这一个现场开始，按当时可到场的人物、已发生的事件和当前身份展开。其他篇章只作背景，不跳到后续结果，保留玩家的第一步选择。`);
   if (world.identity)    lines.push(`\n主角身份：${world.identity}`);
   if (world.mainMission) lines.push(`\n主线任务：\n${world.mainMission}`);
+  const home = usePlayer.getState().profile.homeParadise;
+  if (home && !inherited && !isHomeWorld(world.name) && !/^休闲世界/.test(world.name) &&
+      !/休闲/.test(world.worldType || '') && useMisc.getState().settings.questInjectEnabled !== false) {
+    const approach = missionApproach(home,world.mainMission);
+    if (approach) lines.push('\n【' + realmIdentity(home).notice + '·行动建议】' + approach +
+      '按现场条件择用。保留本次主线、期限和约定，不增加通关门槛。');
+  }
   if (world.sideMission) lines.push(`\n支线任务：\n${world.sideMission}`);
   if (world.warning)     lines.push(`\n警告：\n${world.warning}`);
   if (world.reward)      lines.push(`\n奖励预览：${world.reward}`);
@@ -193,12 +202,13 @@ export function returnFromWorld(turn: number, messageId: number) {
     records.updateRecord(visit.id, { departureMessageId: messageId });
     records.leaveActive({ turn, worldTime: m.worldTime });
   }
-  m.setTime({ worldName: '轮回乐园', worldTime: m.paradiseTime });
+  const home = realmIdentity(usePlayer.getState().profile.homeParadise);
+  m.setTime({ worldName: home.name, worldTime: m.paradiseTime });
   m.setWeather('');
   m.setWeatherFx('', '');
   m.setEconomy(null);
   const p = usePlayer.getState().profile;
-  usePlayer.getState().setProfile({ identity: '', location: '轮回乐园·专属房间', worldSource: 0, sourceJournal: undefined,
+  usePlayer.getState().setProfile({ identity: '', location: home.name + '·' + home.room, worldSource: 0, sourceJournal: undefined,
     status: clearDepartureStatus(p.status || ''), statusEffects: (p.statusEffects ?? []).filter(e => !departureTimer(e.name)) });
   const newClock = statusClockMinutes(m.paradiseTime);
   expireStatuses(undefined, oldClock, oldClock != null && newClock != null ? newClock - oldClock : 0, true);
@@ -319,7 +329,7 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
         lock = await mpClient.lockTurn(room);
         if (!lock || !live()) { ctx.error('当前回合未能锁定，请核对房间进度。'); return; }
       }
-      if (!sameWorld(useMisc.getState().worldName || '轮回乐园', world.name)) {
+      if (!sameWorld(useMisc.getState().worldName || realmIdentity(usePlayer.getState().profile.homeParadise).name, world.name)) {
         await closeStoryWorld();
         if (!live()) return;
       }
@@ -335,7 +345,7 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
         if (confirm(`【${world.name}】检测到历史记录（第 ${last.instanceId} 次${evalStr}）。\n\n确定 = 继承上次的任务、人物和势力，有总结时一并续写。\n取消 = 从新世界开始，旧记录保留在档案中。`)) inheritFrom = last.id;
       }
       if (!sameRoomTurn(room)) { ctx.error('连接已变化，请重新选择世界。'); return; }
-      const contextText = worldEntryText(world, opts);
+      const contextText = worldEntryText(world, opts, !!inheritFrom);
       const id = ctx.nextId();
       activateWorldCard(world, id, opts, inheritFrom);
       bumpEvoEpoch('切世界 → ' + world.name);

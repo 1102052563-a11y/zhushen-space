@@ -13,6 +13,7 @@ import { hasNarrativeReasoning, narrativeUsage, readNarrativeStream, readNarrati
 import type { NarrativeTimer } from './narrativeTiming';
 import { jointReview } from './mvu/jointReview';
 import { isMvuOpening } from './mvu/openingProfile';
+import { isRealmOpening } from './realmIdentity';
 import { sendPluginStory } from '../plugins/storyTransport';
 import { sendProtocolRequest } from './protocolTransport';
 
@@ -70,7 +71,7 @@ export function directScene(messages: NarrativeMessage[]): NarrativeMessage[] {
   const action = typeof last.content === 'string' ? last.content :
     last.content.map(p => p.type === 'text' ? p.text : '').join('\n');
   if (!action || /【(?:结算任务|回归乐园)|已结算并写入面板/.test(action)) return messages;
-  const opening = /^#\s*轮回乐园[·・]开局/.test(action);
+  const opening = isRealmOpening(action);
   const rules = [
     '\n\n【旁白要求，以下不是玩家行动】我控制主角，你扮演环境和其他人。',
     opening

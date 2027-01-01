@@ -54,7 +54,7 @@ function prepare(vault = false) {
     useMisc.getState().markWorldSettled();
     book.apply(account.commands,'narrative',{returning:true, playerAction:input, settlementChests:account.settlementChests});
     if (fail) useItems.getState().adjustCurrency('技能点',-1);
-    account.verify(captureTurnValues);
+    account.verify(captureTurnValues,book.turn);
     returnFromWorld(78,80);
     return book;
   });
@@ -66,18 +66,22 @@ it.each(['standard','mvu'] as const)('%s 继承通关旧箱保留，核账失败
   const { old, run, boxes } = prepare();
   expect(() => run(true)).toThrow('核账未通过');
   expect(bag()).toEqual([old]);
+  expect(useWorldRecord.getState().exchanges).toEqual([]);
   const book = run();
+  const [sheet]=useWorldRecord.getState().exchanges;
+  expect(sheet).toMatchObject({world:worldName,turn:78});
   expect(useMisc.getState().worldName).toBe('轮回乐园');
   if (mode === 'standard') book.apply('<upstore>createItem({"name":"烽火渡口专属宝箱","category":"重要物品","quantity":1})</upstore>', 'item-phase');
   expect(bag().filter(item => item.name.endsWith('专属宝箱'))).toHaveLength(2);
   const issued = boxes().find(it => it.id !== old.id)!;
   expect(issued).toMatchObject({category:'重要物品',tags:['宝箱'],quantity:1,acquisition:'世界结算'});
-  expect(issued.settlementChestId).toBeTruthy();
+  expect(issued.settlementChestId).toBe('settlement:chest:clear:'+sheet.id);
   expect(useItems.getState().dedupeByName()).toBe(0);
   const paid = useItems.getState().currency;
   expect(() => run()).toThrow();
   expect(useItems.getState().currency).toEqual(paid);
   expect(boxes()).toEqual([old,issued]);
+  expect(useWorldRecord.getState().exchanges).toEqual([sheet]);
   expect(reconcileItems(bag())).toEqual([]);
 });
 
@@ -116,6 +120,9 @@ it.each([
   settle();
   const amounts = () => names.map(name=>bag().reduce((n,it)=>n+(it.name===name?it.quantity:0),0));
   expect(amounts()).toEqual(increments.map(n=>n+2));
+  const shelves=useWorldRecord.getState().exchanges;
+  expect(shelves).toHaveLength(action===seedExchangeInput?0:1);
+  if (shelves.length) expect(shelves[0].slots.find(t=>t.id==='medal')?.currency).toBe('通关勋章');
   expect(bag().slice(0,3).map(it=>it.id)).toEqual(old.slice(0,3).map(it=>it.id));
   expect(bag().slice(0,3).every(it=>it.effect==='旧档说明')).toBe(true);
   const after = bag();

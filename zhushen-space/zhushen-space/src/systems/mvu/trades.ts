@@ -9,6 +9,7 @@ import { boundedNumber } from './limits';
 import { currencyOf, disputedLocalIncome, ensureTrade as check, goodsEvidence, transferRule, type Coin } from './tradeEvidence';
 import { reviewDeals, reviewDirect, type CashDeal } from './tradeReview';
 import { mirrorTransfer } from './tradeTransfer';
+import { unacceptedOffer } from './handover';
 import { deniedExpense, paymentDirection, paymentPurpose, paymentRules, paymentTypes } from './tradePayment';
 import type { VerifiedPatch } from './protocol';
 
@@ -30,6 +31,7 @@ export function buildTrades() {
     '      - 出售示例 {"类型":"出售","交出":[{"编号":"物品原编号","数量":1}],"金额":100,"货币":"乐园币"}。金额是整笔成交总价的正整数。货币为乐园币、灵魂钱币或当地货币。',
     paymentRules,
     '      - 已有物品与装备使用原编号。新买或换得的物品先 insert 到 /物品/- 或 /装备/-，再在收到中用 /物品/0 或 /装备/0 引用本轮插入的条目，序号从 0 开始。每个编号只用一次。',
+    '      - 对方只是把钱物递到面前，仍在等主角答复时，不写赠送、入库、入账或扣减。收到钱袋也不能按猜测的金额入账。',
     '      - 交换须同时填交出与收到。赠送、转移只填一个方向，并填对方的档案编号或姓名。已建档人物的交接由系统同步，勿再修改对方背包。三种均不填金额和货币。',
     '      - ' + transferRule,
   ].join('\n');
@@ -102,6 +104,17 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
   const local = String((next.世界 as Data).当地货币名 ?? '');
   // 宽松档保留旧价款协议，同时识别已结算渠道和明确未成交的商品。
   const facts = goodsEvidence(narrative, local);
+  const offer = parsed.data.length === 1 ? parsed.data[0] : undefined;
+  if (patch && offer?.类型 === '赠送' && offer.对方 && offer.收到?.length &&
+      !offer.交出 && !offer.金额 && !offer.货币 && !offer.用途) {
+    const waiting = unacceptedOffer(before, next, offer.对方, offer.收到, narrative, patch);
+    if (waiting) {
+      next.新增物品 = [];
+      next.交易事件 = [];
+      parsed.data.length = 0;
+      skipped.push(waiting);
+    }
+  }
   const hints = facts.filter(h => !relaxed || h.channel);
   if (!parsed.data.length && !hints.length && !facts.length) return result;
   const inventory = goodsIndex(before, next);

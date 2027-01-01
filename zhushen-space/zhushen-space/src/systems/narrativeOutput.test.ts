@@ -4,12 +4,42 @@ import { restoreDndChoices } from './dndChoices';
 import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
 import {
   displayNarrative, finalizeNarrative, parseNarrativeReply,
-  placeNarrative, validateNarrativeTarget, type NarrativeFilter,
+  placeNarrative, validateNarrativeTarget, worldEntryHeaderOnly, type NarrativeFilter,
 } from './narrativeOutput';
 
 const filter: NarrativeFilter = (text, view) => text.replace('坐标', view === 'prompt' ? '方位' : '标记');
 const body = '发现坐标<state>货币+1</state><upstore>装备</upstore><kill>旧指令</kill>'
   + '<状态结算>HP-2</状态结算><世界之源>0.1</世界之源>';
+
+describe('入场正文只拦截投放表头', () => {
+  const input = '【进入世界:雾港】';
+  const meta = '投放时间：第一日 07:00\r\n### 【📜圣域谕令】\r\n- **所属归属**：圣域乐园';
+  it('无正文含时间栏、表头或附带变量', () => {
+    expect(worldEntryHeaderOnly(input,meta)).toBe(true);
+    expect(worldEntryHeaderOnly(input,'> **【时间结算块｜固定放开头】**')).toBe(true);
+    expect(worldEntryHeaderOnly('【进入世界】',meta+'\n<upstore>任务</upstore>')).toBe(true);
+  });
+  it.each(['雨。','“停！”','> 快走','【警告】回头！','投放时间：黎明。“走！”'])('不限制入场短句 %s', s => {
+    expect(worldEntryHeaderOnly(input,meta+'\n'+s)).toBe(false);
+    expect(worldEntryHeaderOnly(input,s)).toBe(false);
+  });
+  it.each(['【结算任务】','告诉我投放时间','讨论【进入世界:雾港】','【进入世界:雾港】是什么意思'])('日常与引用不拦截 %s', action => {
+    expect(worldEntryHeaderOnly(action,meta)).toBe(false);
+  });
+});
+
+it('记忆回显和规划都不得参与回归入账，普通正文仅合并真实的补充位置',()=>{
+  const raw = '<本轮记忆核对><世界结算>旧档</世界结算><state>旧奖励</state></本轮记忆核对>' +
+    '<planning><state>预演奖励</state></planning>已回到舱内。<世界结算>本次</世界结算>' +
+    '<state>实际奖励</state><state>character.B1.location = "圣光乐园·净光静修室"</state>';
+  const body = parseNarrativeReply(raw).text;
+  expect(body).not.toMatch(/旧档|旧奖励|预演奖励|本轮记忆核对/);
+  expect(body.match(/<state>/g)).toHaveLength(1);
+  expect(body).toContain('实际奖励\ncharacter.B1.location = "圣光乐园·净光静修室"');
+  const mvu = parseNarrativeReply(raw,{}).text;
+  expect(mvu).not.toMatch(/旧档|旧奖励|预演奖励|本轮记忆核对/);
+  expect(mvu.match(/<state>/g)).toHaveLength(2);
+});
 
 describe('MVU 正文拒答', () => {
   const refusal = '抱歉，我无法回应这个请求或按此设定生成内容。';

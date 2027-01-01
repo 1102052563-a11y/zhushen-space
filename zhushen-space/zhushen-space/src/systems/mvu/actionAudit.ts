@@ -1,4 +1,5 @@
 import { sourceClaim } from './sourceFooter';
+import { isRealmOpening } from '../realmIdentity';
 import { isLockedKey, lkPlayerField } from '../../store/lockStore';
 import { useGame } from '../../store/gameStore';
 import { usePlayer } from '../../store/playerStore';
@@ -38,7 +39,7 @@ export function costCheck(before: Snapshot, after: Snapshot, story: string) {
 /** 玩家与正文均明确使用同一项能力，且只有唯一固定消耗时才按登记值扣一次。 */
 export function fixedActionCost(before: Snapshot, after: Snapshot, action: string, story: string) {
   if (before.player.mp !== after.player.mp || before.player.maxMp !== after.player.maxMp ||
-      before.worldName !== after.worldName || !action || !story || /^\s*#\s*轮回乐园/.test(action)) return;
+      before.worldName !== after.worldName || !action || !story || isRealmOpening(action)) return;
   const actor = before.characters.B1;
   const known = [...(actor?.traits ?? []), ...(actor?.skills ?? [])];
   const input = action.split(/\n(?:【(?:检定|本轮判定|骰点|D20|行动检定|场外)|<dice\b)/i)[0].trim();

@@ -15,6 +15,14 @@ const card = (panel: string, state: string, items = '') => '<世界结算>【最
 const cash = '获得货币：1,000 乐园币';
 const ap = 'character.B1.attrPoints += 5', real = 'character.B1.realAttrPoints += 5';
 const transfer = 'transferCurrency({"to":"B1","amount":7000,"type":"乐园币"})';
+it.each(['总计','合计'])('带 %s 的回包也要经过标准结算核对',suffix=>{
+  const label='**获得货币'+suffix+'**：';
+  const valid=card(label+'15,200 乐园币','');
+  expect(isSettlementCard('【结算任务】',valid)).toBe(true);
+  expect(settlementCommands('货单'+label+'5 乐园币\n'+valid)).toContain('货单'+label+'5 乐园币');
+  expect(()=>isSettlementCard('【结算任务】',card(label+'-20 乐园币',''))).toThrow(/非负整数/);
+  expect(()=>isSettlementCard('【结算任务】',card('综合评价：E\n'+label+'50 乐园币',''))).toThrow(/零收益/);
+});
 const moneyItem = 'createItem({"name":"乐园币","category":"材料","quantity":7000})';
 const gift = 'createItem({"name":"雾港宝箱","category":"重要物品","quantity":1})';
 const restore = [useItems, useMisc, usePlayer, useTurnChanges, useVariableMode].map(store => {

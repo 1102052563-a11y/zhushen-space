@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { useChannel, extractChannelPresetFromJson, CHANNEL_DEFS, type ChannelPresetEntry } from '../store/channelStore';
 import ApiRoutePicker from './ApiRoutePicker';
 import Toggle from './Toggle';
+import { usePlayer } from '../store/playerStore';
+import { realmIdentity } from '../systems/realmIdentity';
 
 function EntryRow({ entry }: { entry: ChannelPresetEntry }) {
   const toggle = useChannel((s) => s.togglePresetEntry);
@@ -17,6 +19,7 @@ function EntryRow({ entry }: { entry: ChannelPresetEntry }) {
 }
 
 function SettingsSection() {
+  const home = usePlayer(s => realmIdentity(s.profile.homeParadise).name);
   const settings = useChannel((s) => s.settings);
   const setSettings = useChannel((s) => s.setSettings);
   const toggleChannel = useChannel((s) => s.toggleChannel);
@@ -67,7 +70,7 @@ function SettingsSection() {
       <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
         <div>
           <div className="text-sm text-slate-200">启用公共频道</div>
-          <div className="text-[13px] text-dim/70 mt-0.5">轮回乐园·契约者公共广场（只读）：打开面板时若内容过期会自动刷新一批 AI 帖子</div>
+          <div className="text-[13px] text-dim/70 mt-0.5">{home}·契约者公共广场（只读）。打开面板时刷新过期帖子。</div>
         </div>
         <Toggle checked={settings.enabled} onChange={() => setSettings({ enabled: !settings.enabled })} />
       </div>
@@ -134,6 +137,7 @@ function ApiSection() {
 type ChannelTab = 'settings' | 'api';
 
 export default function ChannelManager() {
+  const home = usePlayer(s => realmIdentity(s.profile.homeParadise).name);
   const enabled = useChannel((s) => s.settings.enabled);
   const setSettings = useChannel((s) => s.setSettings);
   const [tab, setTab] = useState<ChannelTab>('settings');
@@ -147,7 +151,7 @@ export default function ChannelManager() {
       <div className="flex items-start justify-between gap-4 border-b border-edge pb-4">
         <div>
           <h2 className="text-base font-bold text-slate-100">公共频道</h2>
-          <p className="text-sm text-dim mt-0.5">轮回乐园·契约者公共广场（一期·只读）：AI 模拟交易/组队/综合/情报帖子</p>
+          <p className="text-sm text-dim mt-0.5">{home}·契约者公共广场（只读）。可查看交易、组队、综合及情报帖子。</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-sm text-dim font-mono">{enabled ? '已启用' : '已停用'}</span>

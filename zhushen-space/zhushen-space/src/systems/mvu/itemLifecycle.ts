@@ -5,7 +5,9 @@ import { isRelaxedMvu } from './relaxed';
 
 type Item = Pick<InventoryItem, 'id' | 'name' | 'quantity' | 'durability'>;
 export type Removal = 'used' | 'broken' | 'transferred';
-export class MissingConsumptionEvidence extends MvuValidationError {}
+export class MissingConsumptionEvidence extends MvuValidationError {
+  constructor(message:string, readonly itemId?:string) { super(message); }
+}
 
 function durability(value?: string) {
   const match = /^(\d{1,7})\s*[/／]\s*(\d{1,7})$/.exec(String(value ?? '').trim());
@@ -186,7 +188,7 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
   if (!uses.length && qty === 1 && burnedDocument(item, items, prose)) return false;
   if (!uses.length && mask && woreMask(item, items, prose, input, playerName))
     uses.push({ amount: 1, drink: false, all: false });
-  if (!uses.length) throw new MissingConsumptionEvidence('扣除「' + item.name + '」缺少本轮实际消耗、归属或明确编号，请核对');
+  if (!uses.length) throw new MissingConsumptionEvidence('扣除「' + item.name + '」缺少本轮实际消耗、归属或明确编号，请核对', item.id);
   const known = uses.reduce((n, u) => n + (u.amount ?? 0), 0);
   // 一次未说明数量的操作至多支持一件，只有明确用尽整组才能突破这个上限。
   const unspecified = uses.filter(u => u.amount === undefined);

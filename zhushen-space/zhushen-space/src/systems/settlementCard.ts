@@ -19,7 +19,7 @@ function checkOutcome(card: string, text: string) {
   const state = extractStateBlocks(text).join('\n');
   if (/[{｛](?:总额|总货币|总灵魂钱币|乐园币\/灵魂钱币|数值(?:或无)?|S\/A\/B\/C\/D\/E)[}｝]/.test(text))
     throw Error('世界结算仍有未填写的奖励占位符，未发放奖励。');
-  const money = /获得货币\s*\*{0,2}\s*[:：]\s*\*{0,2}\s*([\d,]+)\s*\*{0,2}\s*(乐园币|灵魂钱币|魂币)/.exec(card);
+  const money = /获得货币\s*[:：]\s*([\d,]+)\s*(乐园币|灵魂钱币|魂币)/.exec(panel);
   const total = money && parseStateNumber(money[1]);
   if ((money && !Number.isSafeInteger(total)) || /获得货币\s*[:：]\s*[-−－]\s*\d/.test(panel))
     throw Error('世界结算的获得货币应为非负整数，未发放奖励。');

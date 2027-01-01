@@ -36,6 +36,17 @@ afterEach(() => {
 });
 
 describe('MVU 完整背包', () => {
+  it.each([
+    {settlementChestId:'settlement:chest:clear:V',category:'重要物品' as const},
+    {exchangeCost:{purchaseId:'world-exchange:V:realm',currency:'乐园币' as const,price:400}},
+  ])('有独立凭证的通关箱或兑换物不能通过增量变成两件', receipt=>{
+    useItems.setState({items:[{...pill,...receipt,quantity:1}]});
+    const before=snapshot(),next=structuredClone(before);
+    next.背包[pill.id].数量=2;
+    // 沿用 MVU 数量越界自动钳制，只核对落地结果，避免因超额增量阻塞整轮。
+    planInventory(before,next)();
+    expect(items()[0]).toMatchObject({...receipt,quantity:1});
+  });
   it('同轮两份具名文书当面烧毁，第三份随身留存，按各自编号结算一次', () => {
     const rows = ['莫尔签章市政请愿联署纸', '外区清运预案抄件', '外区清运文书登记簿'].map((name, i): InventoryItem =>
       ({ id:'I_B1_' + (46 + i), name, quantity:1, category:'重要物品', gradeDesc:'白色', effect:'凭证', equipped:false, tags:[], addedAt:i+1 }));

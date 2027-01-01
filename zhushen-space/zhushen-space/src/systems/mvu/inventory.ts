@@ -135,7 +135,7 @@ const itemKeys = {
   score: '评分', intro: '简介', killCount: '杀敌数', enhanceLevel: '_强化等级', maxEnhanceLevel: '_历史最高强化等级',
   affixLevel: '_词缀结算等级', awakenLv: '_觉醒阶数', ascendLv: '_进阶次数', craft: '_工艺', equipSet: '_锻造套装',
   sockets: '_镶嵌孔', gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装',
-  image: '_有图片', numeric: '_数值', addedAt: '_加入时间',
+  image: '_有图片', numeric: '_数值', addedAt: '_加入时间', exchangeCost: '_世界兑换实付',
 } satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId' | 'molianBinding'>, string>;
 
 function itemView(it: InventoryItem) {
@@ -272,7 +272,9 @@ function itemPatch(p: ItemFields, source?: InventoryItem, removal?: Removal): Pa
       }
     }
     if (p.数量 != null) {
-      if (!isStackableCat(source.category)) p.数量 = boundedNumber(p.数量, '不可堆叠物品数量', 0, source.quantity);
+      // 同一行程的宝箱与单次实付的兑换物各有独立凭证，不能沿用普通材料的数量增量。
+      if (source.settlementChestId || source.exchangeCost || !isStackableCat(source.category))
+        p.数量 = boundedNumber(p.数量, '不可堆叠物品数量', 0, source.quantity);
       if (removal === 'transferred') check(Object.keys(p).length === 1, '成交不能同时改写物品详情');
       if (p.数量 === 0) check(Object.keys(p).every(k => k === '数量' ||
         (k === '耐久' && isBrokenDurability(p.耐久))), '用尽的物品不能同时改写详情');
@@ -437,5 +439,5 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
   };
 }
 
-export { additions, changes, count, defined, detail, freshId, itemFields, itemKey, itemLabels, itemPatch, itemView,
+export { additions, changes, count, defined, detail, freshId, itemFields, itemKey, itemLabels, itemPatch, itemView, ordinaryAdd,
   line, optional, pins, record, reserveName, select, show, slotOf, tags, uniqueRows, writeItem };

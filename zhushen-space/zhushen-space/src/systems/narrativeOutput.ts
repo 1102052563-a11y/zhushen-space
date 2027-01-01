@@ -1,5 +1,6 @@
 import { stripContinuityEcho } from './continuity/echo';
 import type { ChatMessage } from './chatMessage';
+import { mergeReturnDescription } from './settlementState';
 import { stripLocalImages } from '../plugins/metheusRegex';
 import { extractDndChoices } from './dndChoices';
 import type { MvuSource } from './mvu/narrative';
@@ -23,7 +24,12 @@ export interface NarrativeTarget {
 /** 在消费恢复检查点前校验回复。纯空白或只有已闭合的思考块都不能产生一轮结算。 */
 export function parseNarrativeReply(reply: string, mvu?: MvuSource, jointMvu = false) {
   if ((!mvu || mvuGuardMode() !== 'native') && isModelServiceError(reply)) throw Error(serviceErrorReason.story);
-  const { text, dndChoices } = extractDndChoices(stripContinuityEcho(stripLeakedThinking(reply)), jointMvu);
+  // 多段规划可能逐段引用结算模板、分环目标。只让实际发布的正文参与验收与发奖。
+  // 仅配对独立的规划标签。行内代码示例中的结束标签不应提早结束外层规划。
+  const storyOnly=reply.replace(/(?<!\x60)<planning\b[^>]*>[\s\S]*?(?<!\x60)<\/planning\s*>/gi,'');
+  const visible=stripContinuityEcho(stripLeakedThinking(storyOnly.replace(/<tucao\b[^>]*>[\s\S]*?<\/tucao\s*>/gi,
+    note=>note.replace(/<(?=\/?(?:世界结算|state|upstore|system-warning|UpdateVariable)[\s>])/gi,'&lt;'))));
+  const { text, dndChoices } = extractDndChoices(mvu ? visible : mergeReturnDescription(visible), jointMvu);
   const story = mvu ? stripKillBlocks(stripPrivateBlocks(stripMvuUpdates(text))) : text;
   if (!story?.trim()) throw new Error('模型未返回正文内容，请重试。');
   if (mvu ? mvuGuardMode() !== 'native' && isMvuStoryRefusal(story) : isModelDisclaimer(story)) {
@@ -42,6 +48,30 @@ function stripPrivateBlocks(text: string) {
     if (/^\s*<世界结算>[\s\S]*<\/世界结算>\s*$/.test(body)) return body.trim() + '\n';
     return strip(body).trim() ? block : '';
   }));
+}
+
+/** 入场流可能只发完时间栏和公示抬头就正常 stop。只拒绝整段都能确认为表头的回复，
+ * 任一现场短句或对话均放行，不以篇幅、字符数或是否已经列出任务衡量剧情。 */
+export function worldEntryHeaderOnly(action: string, parsedText: string) {
+  if (!/^\s*【进入世界(?:\s*[:：]\s*[^】\r\n]+)?】(?:\s|$)/u.test(action)) return false;
+  const visible = stripPrivateBlocks(stripLocalImages(stripKillBlocks(stripMvuUpdates(parsedText))));
+  let header = false;
+  for (const raw of visible.split(/\r?\n/)) {
+    const line = raw.replace(/<[^<>]*>/g, '').replace(/[*_`\uFE0F]/g, '')
+      .replace(/^[\s>#]+/, '').replace(/^[-+•]\s+/, '').trim();
+    if (!line || /^[-—=]{3,}$/.test(line)) continue;
+    if (/^【?时间结算(?:块)?(?:[｜|·]固定放开头)?】?$/.test(line)) {
+      header = true;
+      continue;
+    }
+    if (/^【\p{Extended_Pictographic}?\s*(?:轮回烙印|天启终端|圣光公证|冥灯铭文|圣域谕令|守望战报|曙光密讯|系统提示|世界播报|入场信息|世界信息)】$/u.test(line)) continue;
+    if (/^[（(]?(?:投放时间|世界时间|乐园时间|当前时间|当前世界|世界名称|所属乐园|所属归属|契约者人数|任务期限|剩余时间|临界|态势)(?:[（(][^）)]*[）)])?\s*[:：][^。！？“”「」]*。?$/u.test(line)) {
+      header = true;
+      continue;
+    }
+    return false;
+  }
+  return header;
 }
 
 /** 联机草稿、停止时的部分正文只生成显示文本，不碰正式回合的变量、掉落和重放缓存。 */

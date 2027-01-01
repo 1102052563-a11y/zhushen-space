@@ -3,6 +3,7 @@ import { generationScope } from './generationDiagnostics';
 import { useCharacters } from '../store/characterStore';
 import { isMainQuest, useMisc } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
+import { missionGuide, newMissionPenalty } from './paradiseMission';
 import { renderPrompt } from '../store/promptOverrideStore';
 import { resolveApiChain, useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
@@ -33,21 +34,22 @@ export function createManualQuest({ currentTurn, evolutionTurn, setMiscPhaseLog 
   return async function manualGenTask(tendency: string): Promise<{ ok: boolean; msg: string }> {
     if (isMvuMode()) return { ok: false, msg: '当前使用 MVU。请在正文中说明想接取的任务，或切换到常规演化后手动生成主线。' };
     const M = useMisc.getState();
-    if (!M.worldName?.trim() || isHomeWorld(M.worldName)) return { ok: false, msg: '当前在轮回乐园/枢纽——请先进入一个衍生世界，再手动生成主线。' };
+    if (!M.worldName?.trim() || isHomeWorld(M.worldName)) return { ok: false, msg: '当前在乐园枢纽。请先进入一个衍生世界，再手动生成主线。' };
     const ss = useSettings.getState();
     const legacyApi = M.miscUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : M.miscApi;
     const chain = resolveApiChain('misc', legacyApi);
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return { ok: false, msg: '杂项 API 未配置（变量管理 → 杂项演化 → API 设置），无法生成。' };
     const guard = evolutionTurn(currentTurn(), 'misc');
+    const _pp = usePlayer.getState().profile;
     const stale = { ok: false, msg: '回合、世界或任务已变化，本次生成已取消。' };
     const current = () => {
       const live = useMisc.getState();
-      return !isMvuMode() && guard.current() && live.worldName === M.worldName && live.lastWorldSettleAt === M.lastWorldSettleAt &&
+      return !isMvuMode() && guard.current() && usePlayer.getState().profile.homeParadise === _pp.homeParadise &&
+        live.worldName === M.worldName && live.lastWorldSettleAt === M.lastWorldSettleAt &&
         live.tasks === M.tasks && live.archivedTasks === M.archivedTasks && live.frozenTasks === M.frozenTasks;
     };
     if (!current()) return stale;
     setMiscPhaseLog('');
-    const _pp = usePlayer.getState().profile;
     const fanficOn = ss.fanficMode;
     const situation = [_pp.name, _pp.tier && `${_pp.tier}·Lv${_pp.level ?? 1}`, _pp.identity && `身份:${_pp.identity}`, _pp.location && `位置:${_pp.location}`].filter(Boolean).join('｜');
     const _b1g = useCharacters.getState().characters['B1'];
@@ -61,7 +63,7 @@ export function createManualQuest({ currentTurn, evolutionTurn, setMiscPhaseLog 
     const wTier = M.worldTier || _pp.tier || '';
     const newId = M.nextTaskId();
     const sys = [
-      TASK_SYSTEM_ROLE,
+      TASK_SYSTEM_ROLE, missionGuide(_pp.homeParadise, true),
       '现在据下述规则、当前世界与【玩家任务倾向】，为当前任务世界生成【一条主线任务】的建表命令——务必目标具体清楚、扎根本世界、贴合玩家倾向。',
       renderPrompt(QUEST_PLANNING_RULE), TASK_CANON_RULE, QUEST_KILL_TIER_RULE,
       `【当前世界】：${M.worldName}`,
@@ -69,7 +71,7 @@ export function createManualQuest({ currentTurn, evolutionTurn, setMiscPhaseLog 
       `【主角当前处境】：${situation || '（未建档）'}`,
       `【主角职业与专长（据此让职业所长有用武之地·别不看职业千篇一律塞战斗）】：${professionInfo || '（未建职业/技能）'}`,
       `【同人增强】：${fanficOn ? '开——若为已知作品，先按【同人世界·任务接地】锚定主角所处的具体时间线/事件的真实反派与冲突，别乱拉不相干强敌' : '关'}`,
-      `【输出铁则·最高优先】只输出**一条** \`set({...})\` 命令、且放进 <upstore>…</upstore> 内：任务 id 用 "${newId}"、\`kind:"主线"\`、带 \`finale\`、\`currentRing:1\`、\`rings\` 一次写满全部环（6~12 环·第1环 \`status:"active"\` 其余 \`"planned"\`·各环给全 goal/reward(六选三)/penalty(三类)），**绝不把任何环标 done/达成**。除 <upstore> 块外不要任何解释、正文或多余文字。`,
+      `【输出铁则·最高优先】只输出**一条** \`set({...})\` 命令、且放进 <upstore>…</upstore> 内：任务 id 用 "${newId}"、\`kind:"主线"\`、带 \`finale\`、\`currentRing:1\`、\`rings\` 一次写满全部环（通常 6~12 环，按玩家指定的短篇可用 3 环·第1环 \`status:"active"\` 其余 \`"planned"\`·各环给全 goal/reward(六选三)/penalty(按本园与已公示条款)），**首环的 goal 写清可行动的对象、验收凭证及交接对象，绝不把任何环标 done/达成**。除 <upstore> 块外不要任何解释、正文或多余文字。`,
     ].filter(Boolean).join('\n\n');
     const user = `【玩家任务倾向】：${tendency.trim() || '（无特别倾向，按世界核心目标常规生成）'}\n\n请**紧贴该倾向**为当前世界【${M.worldName}】生成一条主线：若倾向是"不想战斗/偏潜入/偏经营/偏解谜/偏社交"等，就把主线目标与各环设计成对应风格、尽量少正面硬战（但仍要有张力与阶段递进）；只输出 <upstore> 里那一条 set(...)。`;
     const responseCheck = generationScope();
@@ -84,7 +86,9 @@ export function createManualQuest({ currentTurn, evolutionTurn, setMiscPhaseLog 
       const oldMains = M.tasks.filter(t => isMainQuest(t) && (!t.worldName || sameWorld(t.worldName, M.worldName))
         && (boundary <= 0 || (t.addedAt || 0) > boundary));
       runStateTransaction('手动生成主线', () => {
-        M.upsertTask({ ...task, kind: '主线', status: '进行中', addedAt: Math.max(Date.now(), boundary + 1) });
+        const replacement = { ...task, kind: '主线' as const, status: '进行中', addedAt: Math.max(Date.now(), boundary + 1) };
+        newMissionPenalty(replacement, M.worldName);
+        M.upsertTask(replacement);
         // 新任务在已有主线时会自动降级。确认新主线已成功写入后，再替换本世界正在进行的主线。
         M.editTask(newId, { kind: '主线' });
         if (!useMisc.getState().tasks.some(t => t.id === newId && isMainQuest(t))) throw Error('新主线未写入');

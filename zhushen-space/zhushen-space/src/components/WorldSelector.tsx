@@ -6,6 +6,7 @@ import { useWorldRequests, type WorldRequest } from '../systems/worldRequests';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback, currentApiSignal } from '../systems/apiChat';
 import { normalizeSelectionTier, prepareWorldSelection } from '../systems/worldSelectionPrompt';
+import { realmIdentity } from '../systems/realmIdentity';
 import { generateSelection, keepBestCard, readWorldCards, selectionStatus } from '../systems/worldSelectionReply';
 import { usePlayer } from '../store/playerStore';   // 读取主角所属乐园（homeParadise），生成世界时按主角真实乐园视角
 import { findJoyBook, quickInsertTitles } from '../systems/joyWorldBook';   // 通用：按书名(姿势/BDSM)定位 + 取条目标题，复用于正文世界书
@@ -129,6 +130,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   const textWorldBooks = useSettings((s) => s.textWorldBooks);
   const homeParadise = usePlayer((s) => s.profile.homeParadise);   // 主角所属乐园（开局选定，如 天启乐园 / 圣光乐园…）
   const roleTier = usePlayer(s => selectionPlayerTier(s.profile));
+  const home = realmIdentity(homeParadise);
 
   // 姿势 / BDSM 快捷按钮：从正文世界书里按书名定位两本，提取可插入的条目标题（参考欢愉宫包间快捷按钮）
   const poseTitles = useMemo(() => quickInsertTitles(findJoyBook(textWorldBooks, 'pose')), [textWorldBooks]);
@@ -234,7 +236,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
     const key = JSON.stringify([cn, leisure, names]);
     const draws = override?.retry ? lastDraw.current : failedDraw.current?.key === key
       ? failedDraw.current.draws : planWorldBatch(names, cn, leisure);
-    const ctx = { tier: cn, leisure, home: homeParadise?.trim() || '轮回乐园', books: worldBooks, systemPrompt, draws };
+    const ctx = { tier: cn, leisure, home: home.name, books: worldBooks, systemPrompt, draws };
     const prompts: string[] = [], replies: string[] = [];
     const rejected = new Map<string, string>();
     let failedRepair: ReturnType<typeof generationScope> | undefined;
@@ -327,7 +329,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
           {onSettle && (
             <button
               onClick={onSettle}
-              title="结算本世界任务：在输入框插入【结算任务】，发送后由正文 AI 按结算规则回归专属房间并发放奖励"
+              title={'在输入框插入【结算任务】，发送后按结算规则回归' + home.name + '·' + home.room + '并发放奖励'}
               className="flex items-center gap-2 px-3 py-1.5 border border-amber-500/40 text-amber-300 text-sm rounded hover:bg-amber-500/10 transition-colors font-mono"
             >
               📊 结算任务

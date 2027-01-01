@@ -17,6 +17,20 @@ const standard = { tier: '一阶', type: '衍生世界', desc: '渡口', entryPo
   dangerLevel: 'LV.3', mainMission: '核对渡船名单', contractorDist: '天启乐园 7 人，轮回乐园 2 人' };
 
 describe('五维选世界', () => {
+  it('补卡沿用本批生态、目标与真实归属，休闲世界不注入本园惩罚', () => {
+    const names = ['青柳巷'];
+    const draws = planWorldBatch(names,'一',false,()=>0.46);
+    const mode = {...ctx,home:'天启',draws};
+    const text = prepareWorldSelection(mode,names,[],true).messages[1].content;
+    for (const field of Object.values(draws.get(names[0])!)) expect(text).toContain(field);
+    expect(text).toContain('【主角所属乐园】天启乐园');
+    expect(text).toContain('【天启乐园·委托方向】');
+    expect(text).toContain('强制无偿采矿');
+    const leisure = prepareWorldSelection({...mode,leisure:true,draws:planWorldBatch(names,'一',true)},names,[]).messages[1].content;
+    expect(leisure).not.toMatch(/委托方向|强制无偿采矿/);
+    expect(leisure).toContain('【本批安排】');
+  });
+
   it.each(upperTiers)('%s 独立目录、原生现场、阶位与任务等级范围一致', tier => {
     const lib = selectionLibrary([builtin], tier, false);
     expect(lib.count).toBe(24);

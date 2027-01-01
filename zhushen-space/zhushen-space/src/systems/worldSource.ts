@@ -8,6 +8,7 @@ import { isSuccessSettleStatus } from './questGuard';
 import { captureTurnValues } from './turnChanges';
 import { accountWill, loadWill } from './worldWill';
 import { worldSourceEvents } from './worldSourceEvents';
+import { acceptedTask } from './settlementGrade';
 
 export interface WorldSourceEntry {
   key: string;
@@ -57,6 +58,12 @@ export function usesNewSourceRules(): boolean {
   return m.sourceRulesAt != null && m.sourceRulesAt === m.lastWorldSettleAt && !!visitKey();
 }
 
+// 新规则只在正式入场时固定，不能按主线环数或当前余额切换版本。
+export function usesMainBudget(): boolean {
+  const m = useMisc.getState();
+  return m.mainBudgetAt === m.lastWorldSettleAt && usesNewSourceRules();
+}
+
 export function currentSourceJournal(): WorldSourceEntry[] {
   const journal = usePlayer.getState().profile.sourceJournal;
   const visit = visitKey();
@@ -87,7 +94,7 @@ function mainShare(position: number, count: number, partial: boolean) {
 
 const exceptional = /(?:重大|重要|高危|高难(?:度)?|史诗|传奇|世界级|传说)(?:[·：:】\s]|支线|隐藏|任务|委托|贪婪)/;
 
-// 新行程按十分之一百分点结算。3～7 环的普通环 5%、关键环 8%、终局 12%。
+// 上一版在途行程按十分之一百分点结算。3～7 环的普通环 5%、关键环 8%、终局 12%。
 // 长线压缩普通环，给终局保留独立额度。仅按真实验收付费，追加新环不追改旧流水。
 function stageShare(position: number, count: number, partial: boolean, goal: string) {
   if (partial) return 50;
@@ -98,17 +105,32 @@ function stageShare(position: number, count: number, partial: boolean, goal: str
   return through(position + 1) - through(position);
 }
 
+// 按十分之一百分点计算。必选主线全程 30%，阶段预付不超过 18%。
+// 四环及更短的任务保留原阶段手感；长线平分阶段预算，累计取整后再作差。
+const MAIN_TOTAL = 300, ADVANCE_LIMIT = 180;
+function advanceShare(position: number, count: number, partial: boolean, goal: string) {
+  if (partial || count <= 4) return stageShare(position, count, partial, goal);
+  const through = (n: number) => Math.round(ADVANCE_LIMIT * n / (count - 1));
+  return through(position + 1) - through(position);
+}
+
 function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEntry[], modern: boolean) {
   const changes: SourceChange[] = [];
   const archived = new Set(before.archivedTasks.map(t => t.id));
   const tasks = new Map(before.tasks.map(t => [t.id, t]));
   const world = after.worldName;
-  let remaining = (modern ? 330 : 700) - history.reduce((n, e) => n + (e.kind === '主线' ? tenth(e.amount) : 0), 0);
+  const shared = modern && usesMainBudget();
+  const settled = shared && history.some(e => e.kind === '终局' || e.key === 'finale');
+  const paid = history.reduce((n,e) => n + (e.kind === '主线' ? Math.max(0,tenth(e.amount)) : 0), 0);
+  let remaining = settled ? 0 : Math.max(0,(shared ? ADVANCE_LIMIT : modern ? 330 : 700) - paid);
+  const seen = new Set(history.map(e => e.key));
+  let finale: SourceChange | undefined;
   for (const t of [...after.archivedTasks, ...after.tasks]) {
     const prior = tasks.get(t.id);
     const local = t.worldName ? sameSourceWorld(t.worldName, world)
       : prior && sameSourceWorld(before.worldName, world) && (!before.world.lastWorldSettleAt || t.addedAt >= before.world.lastWorldSettleAt);
     if (prior === t || archived.has(t.id) || !local || t.prof || t.frozenAt != null || t.frozenByRecord ||
+        (shared && !acceptedTask(t)) ||
         (prior?.worldName && !sameSourceWorld(prior.worldName, world)) || /失败|放弃|作废|取消/.test(t.status)) continue;
     const name = t.name.slice(0, 64);
     const base = { taskId: t.id, label: name };
@@ -134,7 +156,8 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
     for (const r of rings) {
       if (r.status !== 'done' || old.some(p => p.idx === r.idx && (p.status === 'done' || p.status === 'skipped'))) continue;
       const key = 'ring:' + t.id + ':' + r.idx;
-      if (history.some(e => e.key === key)) continue;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const label = name + ' · 第' + r.idx + '环';
       if (r.optional) {
         const challenge = old.find(p => p.idx === r.idx && p.optional) ?? r;
@@ -144,7 +167,8 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
       } else if (modern) {
         // 最后一环自身就是终局，不重复发一笔普通环。尚未揭晓终局时只给验收的阶段奖励。
         if (terminal && r === required.at(-1)) continue;
-        const amount = Math.min(remaining, stageShare(required.indexOf(r), required.length, partial, r.goal));
+        const share = shared ? advanceShare : stageShare;
+        const amount = Math.min(remaining, share(required.indexOf(r), required.length, partial, r.goal));
         if (amount <= 0) continue;
         remaining -= amount;
         changes.push({ ...base, key, kind: '主线', label, ring: r.idx, amount: amount / 10 });
@@ -160,6 +184,12 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
     if (modern) {
       if (terminal && !(prior && ended(prior) && (complete(prior) || old.filter(r => !r.optional).length > 1))) {
         const last = required.at(-1);
+        if (shared) {
+          // 同一旅程最多一个终局。先收齐这一轮的所有阶段预付，再统一结清差额。
+          if (!settled) finale = { ...base, key:'finale', kind:'终局', ring:last?.idx, amount:0,
+            label: last ? name + ' · 第' + last.idx + '环' : name };
+          continue;
+        }
         // 同一环先验收后才确认是终局时，只结余款。逐环揭晓最多补齐 3%，防止反复追加套取整池。
         const prepaid = last && history.find(e => e.key === 'ring:' + t.id + ':' + last.idx);
         const target = required.length < 2 ? 120 : Math.min(450, 100 + required.length * 50);
@@ -175,6 +205,15 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
     const closed = complete(t) || (required.length > 1 && !partial);
     if (closed && ended(t) && !(prior && ended(prior) && (complete(prior) || old.filter(r => !r.optional).length > 1)))
       changes.push({ ...base, key: 'finale', kind: '终局', amount: 20 });
+  }
+  // 多主线导入档可能已将失败或跳过的路线移入归档。只检查本次行程，不能让上一次到访挡住本次结清。
+  const pendingMain = (t: MiscTask) => t.kind === '主线' && !t.prof && acceptedTask(t) && !t.frozenByRecord && t.frozenAt == null &&
+    (!t.worldName || sameSourceWorld(t.worldName,world)) && (/失败|放弃|作废|取消/.test(t.status) || !ended(t));
+  if (finale && !after.tasks.some(pendingMain) &&
+      !after.archivedTasks.some(t => t.settledAt > after.world.lastWorldSettleAt && pendingMain(t))) {
+    const prepaid = changes.reduce((sum,c) => c.kind === '主线' ? sum + tenth(c.amount) : sum, 0);
+    const due = MAIN_TOTAL - paid - prepaid;
+    if (due > 0) changes.push({...finale, amount: due / 10});
   }
   return changes;
 }

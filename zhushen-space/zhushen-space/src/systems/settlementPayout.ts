@@ -7,11 +7,13 @@ import { payoutKinds, type Payment } from './settlementDues';
 import type { captureTurnValues } from './turnChanges';
 import { currentSourceJournal } from './worldSource';
 import { currentVisit, planHonors } from './settlementHonors';
+import { buildWorldExchange, postWorldExchange } from './worldExchange';
 import { settlementChoice, settlementQuote } from './settlementQuote';
 
 type Snapshot = ReturnType<typeof captureTurnValues>;
 type Grant = { name:string; quantity:number; category:string; gradeDesc?:string; effect?:string; desc?:string; tags?:string[] };
 const clean = (s: unknown) => typeof s === 'string' ? s.trim().normalize('NFKC') : '';
+const offerKey = (s:string) => clean(s).replace(/[\s·•・「」『』【】\[\]_:—-]/g, '');
 const safe = (s:string) => !!s && s.length <= 128 && !/[<>{}"\\\p{Cc}\p{Cf}=]|\w+\s*\(/u.test(s);
 const qtyOf = (snapshot:Snapshot, name:string) => snapshot.items.reduce((sum,x) =>
   sum + (clean(x.name) === clean(name) ? x.quantity : 0), 0);
@@ -52,6 +54,11 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
   const honors = planHonors(plan,before.profile,plan.seedExchange);
   const journal = currentSourceJournal().map(row => ({ ...row }));
   const profile = before.profile;
+  const visit = currentVisit();
+  // 普通模式可能先记探索再生成本次世界志。沿用 currentSourceJournal 核准的入场边界，
+  // 仅为生成货架关联到同一行程，不改结算回执里的原始凭据。
+  const exchange = buildWorldExchange(plan, journal.map(row => row.visit === visit ? row : {...row, visit}),
+    visit, profile.homeParadise, before.world.turnCount);
   const { amounts, goodsDue, tracked, paidLines, dueLines, unknown, attrPaid, attrFromLevel, attrDue } = settlementQuote(plan,profile,legacy);
   for (const line of unknown) notes.push('未定量的任务约定，按剧情核对：' + line);
   if (Object.values(amounts).some(n => !Number.isSafeInteger(n) || n < 0)) throw Error('结算数量超出有效范围。');
@@ -72,7 +79,6 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
   ].filter(Boolean);
   const grants = new Map<string,Grant>();
   const settlementGrants = new Map<string, string>();
-  const visit = currentVisit();
   const grant = (item:Grant) => {
     if (!safe(item.name) || !Number.isSafeInteger(item.quantity) || item.quantity <= 0)
       throw Error('实物奖励的名称或数量无法核对，已保留结算前进度。');
@@ -109,6 +115,9 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
   } else {
     // 只信任独立实物指令。去掉代币替身、重复结晶、重复宝箱和已在任务账上出现的同名物。
     const named = new Map<string,Grant>();
+    const reserved = new Set(exchange?.slots.flatMap(s => [
+      s.name, exchange.home + s.name, '乐园配给' + s.name, '世界专属兑换' + s.name,
+    ].map(offerKey)));
     const announcedChest = clean(/(?:世界专属宝箱|通关宝箱)\s*[:：]\s*([^\n]+)/.exec(text.replaceAll('**',''))?.[1]);
     for (const cmd of parseAllItemCommands(text).map(normalizeWalletItem)) {
       if (cmd.type !== 'createItem' || !cmd.data) continue;
@@ -124,6 +133,8 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
       const entry: Grant = { name, quantity:qty, category: safe(category) ? category : '重要物品',
         ...(safe(effect) ? {effect} : {}), ...(safe(grade) ? {gradeDesc:grade} : {}) };
       if (tracked.has(name)) { named.set(name,entry); continue; }
+      // 仅公示本次货架。模型写出的同名 createItem 不等于已兑换，契约应付数量仍由 goodsDue 单独核销。
+      if (reserved.has(offerKey(name))) continue;
       if (/宝箱|奖励箱|宝匣/.test(name) || announcedChest.includes(name) || /秘匣/.test(name) && /开启|宝箱/.test(effect)) {
         continue;
       }
@@ -161,7 +172,7 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
     (brandLevel && isLockedKey(lkPlayerField('brandLevel'))))) throw Error('结算所需的成长字段已锁定，奖励和世界进度未变。');
   const actualPlan = { ...plan, paidLines, dueLines, milestones:honors.labels, attrPaid, attrFromLevel,
     attrDue };
-  const verify = (after: Snapshot) => {
+  const verify = (after: Snapshot, turn = before.world.turnCount) => {
     const p = after.profile;
     const actual: Required<Payment> = {
       乐园币: after.currency.乐园币 - before.currency.乐园币,
@@ -179,8 +190,9 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
     for (const item of grants.values()) if (qtyOf(after,item.name) - qtyOf(before,item.name) !== item.quantity) issues.push(item.name);
     if (issues.length) throw Error('结算核账未通过（' + issues.join('、') + '），未离场，奖励已回滚。');
     honors.commit();
+    if (exchange) postWorldExchange({...exchange, turn});
   };
-  return { commands, plan: actualPlan, settlementChests:settlementGrants, journal, verify, supplement() {
+  return { commands, plan: actualPlan, settlementChests:settlementGrants, journal, exchangeId: exchange?.id, verify, supplement() {
     if (amounts[other]) useItems.getState().adjustCurrency(other,amounts[other],'世界结算发放',true);
     return Math.max(0,amounts.潜能点 - 50);
   } };

@@ -340,6 +340,8 @@ export interface InventoryItem {
   notes?: string;
   acquisition?: string;   // 获得途径
   settlementChestId?: string;  // 同名通关箱按旅程独立保留，不能与旧箱堆叠
+  // 仅在世界兑换实收时写入。按原付款币种回收，不由品级、当前世界或历史货架倒推。
+  exchangeCost?: { purchaseId: string; currency: '乐园币' | '灵魂钱币' | '通关勋章'; price: number };
   locked?: boolean;       // 锁定后不可删除
   tactical?: boolean;  // 战术快捷物品，仅对随身库存生效
   archived?: boolean;     // 放入「不常用空间」：主列表隐藏，仅在不常用空间可见（纯收纳·不影响装备/数值/演化）
@@ -401,8 +403,22 @@ export type DeletedItem = InventoryItem & {
   deleteReason?: string;            // 一句话原因（AI 给的 reason，或前端按指令类型合成）
 };
 
+export interface ShopBuyback {
+  id: string;
+  item: InventoryItem;
+  price: number;
+  currency: string;
+  local: boolean;
+  remaining: number;
+  world: string;
+  visit: string | null;
+  worldTime: string;
+  paradiseTime: string;
+}
+
 interface ItemState {
   personalVault: InventoryItem[];
+  shopBuybacks: ShopBuyback[];
   shopOrders: string[]; // 随库存写入检查点，不依赖易清理的面板摘要或内存影子账本
   savedWalletTrail?: string;  // 仅在插槽导入时交给账本启动步骤
   panelEvents: import('../systems/panelHistory').PanelEntry[];
@@ -419,7 +435,7 @@ interface ItemState {
   itemModelsLoading: boolean;
   itemModelsError: string;
 
-  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'production' | 'shop' | 'territory', eventId?: string) => void;
+  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'production' | 'shop' | 'territory' | 'exchange', eventId?: string) => void;
   normalizeGrades: () => number;   // 一次性迁移：把已存背包物品的复合品级收敛为单一档，返回收敛件数
   updateItem: (id: string, patch: Partial<InventoryItem>) => void;
   removeItem: (id: string) => void;
@@ -522,6 +538,10 @@ const stackNorm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。�
 const recipeStack = (it: { tags?: string[]; effect?: string; category?: string }) =>
   Array.isArray(it.tags) && it.tags.includes('按图制作') ? JSON.stringify([it.category, it.effect || '']) : '';
 
+// 不让后续普通掉落、自动整理或商店货品吞掉不同入场的来源、效果与付款凭据。
+const separateExchange = (it: Pick<InventoryItem, 'exchangeCost' | 'acquisition'>) =>
+  it.exchangeCost !== undefined || it.acquisition === '世界专属兑换';
+
 export const useItems = create<ItemState>()(
   persist(
     (set,get): ItemState => ({
@@ -530,6 +550,7 @@ export const useItems = create<ItemState>()(
       currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
       recentlyDeleted: [],
       shopOrders: [],
+      shopBuybacks: [],
       panelEvents: [],
       itemTurn: 0,
       settings: {
@@ -582,9 +603,9 @@ export const useItems = create<ItemState>()(
           }
           // ② 同名堆叠：可堆叠类（消耗品/材料…）、未装备 → 累加数量到已有同名同品质条目，不再新建行
           // 领地取回的快照必须独立还原，不能被同名材料吞掉锁定状态、词缀或其他字段。
-          if (source !== 'territory' && !item.settlementChestId && !wantEquipped && isStackableCat(item.category)) {
+          if (source !== 'territory' && source !== 'exchange' && !item.settlementChestId && !separateExchange(item) && !wantEquipped && isStackableCat(item.category)) {
             const stack = s.items.find((it) =>
-              !it.equipped && !it.settlementChestId && isStackableCat(it.category) &&
+              !it.equipped && !it.settlementChestId && !separateExchange(it) && isStackableCat(it.category) &&
               // 产物不能被同名异类、锁定或隐藏的旧堆吸收，否则新拿到的物品会变类或无法使用。
               (source !== 'production' || (it.category === item.category && !it.locked && !it.archived && !isLoanItem(it))) &&
               recipeStack(it) === recipeStack(item) &&
@@ -699,7 +720,8 @@ export const useItems = create<ItemState>()(
           const d = s.recentlyDeleted.find((it) => it.id === id);
           if (!d) return s;
           const { deletedTurn, deleteKind, deleteReason, ...rest } = d;   // 剥掉回收站专属字段，恢复成干净的背包物品
-          const item = (s.items.some((it) => it.id === rest.id) ? { ...rest, id: generateId(s.items) } : rest) as InventoryItem;   // id 撞了就换新
+          const all = [...s.items, ...s.personalVault];
+          const item = (all.some(it => it.id === rest.id) ? { ...rest, id: generateId(all) } : rest) as InventoryItem;
           return { items: [...s.items, item], recentlyDeleted: s.recentlyDeleted.filter((it) => it.id !== id) };
         }),
 
@@ -755,7 +777,7 @@ export const useItems = create<ItemState>()(
             //  （一件穿着+一件备用、两次掉落、强化过的+没强化的），按名合并会**悄悄吞掉一件装备、且不进「最近删除」**
             //  （用户报「经常丢装备、就是消失、最近删除不显示」的根因）。故装备/已装备/已锁定一律不参与合并、原样保留；
             //  只有「可堆叠类(消耗品/材料…) + 未装备 + 未锁定」且**同名同品质**的才视为同一种、累加数量。
-            const mergeable = !it.equipped && !it.locked && !it.settlementChestId && isStackableCat(it.category);
+            const mergeable = !it.equipped && !it.locked && !it.settlementChestId && !separateExchange(it) && isStackableCat(it.category);
             const key = mergeable ? JSON.stringify([norm(it.name), norm(it.gradeDesc), recipeStack(it)]) : '';
             const at = key ? idxByKey.get(key) : undefined;
             if (!key || at === undefined) {
@@ -773,7 +795,7 @@ export const useItems = create<ItemState>()(
         return removed;
       },
 
-      clearAll: () => set({ personalVault: [], shopOrders: [], panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
+      clearAll: () => set({ personalVault: [], shopOrders: [], shopBuybacks: [], panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
 
       adjustCurrency: (type, delta, reason, silent) => {
         try { walletAdjust(String(type), delta, reason ? { reason } : undefined); } catch { /* 影子记账失败绝不阻断主流程 */ }
@@ -935,6 +957,7 @@ export const useItems = create<ItemState>()(
         ...s,
         savedWalletTrail: undefined,
         personalVault: s.personalVault?.map((it: InventoryItem) => ({ ...it, image: undefined })) ?? [],
+        shopBuybacks: (s.shopBuybacks ?? []).map((x: ShopBuyback) => ({ ...x, item: { ...x.item, image: undefined } })),
         items: Array.isArray(s.items) ? s.items.map((it: any) => ({ ...it, image: undefined })) : s.items,
         // ★「最近删除」条目同样剥掉大体积 image（图在 IndexedDB·恢复时回填）+ 条目封顶——否则删掉带生图的装备会把
         //   drpg-items 撑爆 localStorage 配额、persist 静默失败 → 这次删除没落盘，刷新后「最近删除」就空了（用户报此 bug）。
@@ -951,6 +974,14 @@ export const useItems = create<ItemState>()(
           personalVault: Array.isArray(persisted?.personalVault) ? persisted.personalVault : [],
           shopOrders: Array.isArray(persisted?.shopOrders)
             ? persisted.shopOrders.slice(-500).filter((v: unknown) => typeof v === 'string' && v.length <= 128) : [],
+          shopBuybacks: Array.isArray(persisted?.shopBuybacks)
+            ? persisted.shopBuybacks.filter((x: ShopBuyback) => x && typeof x.id === 'string' && x.id &&
+                typeof x.item?.id === 'string' && typeof x.item.name === 'string' &&
+                Number.isSafeInteger(x.item.quantity) && x.item.quantity > 0 &&
+                Number.isSafeInteger(x.price) && x.price > 0 && typeof x.currency === 'string' &&
+                typeof x.local === 'boolean' && typeof x.world === 'string' &&
+                typeof x.paradiseTime === 'string' && typeof x.worldTime === 'string' &&
+                Number.isSafeInteger(x.remaining) && x.remaining > 0 && x.remaining <= 60) : [],
           panelEvents: panelEntries(persisted?.panelEvents),
           settings: {
             ...current.settings,

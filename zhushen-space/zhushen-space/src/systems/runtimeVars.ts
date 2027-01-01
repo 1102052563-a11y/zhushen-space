@@ -12,6 +12,7 @@ import { usePlayer, type PlayerAttrs } from '../store/playerStore';
 import { useGame } from '../store/gameStore';
 import { useItems } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
+import { realmProfile } from './realmIdentity';
 import { useVariables } from '../store/variableStore';
 import { playerBioStrength } from './playerVitals';
 import { isMvuMode } from '../store/variableMode';
@@ -36,6 +37,7 @@ export function runtimeVarCatalog(): RuntimeVarRow[] {
   const g = useGame.getState().player;
   const cur = useItems.getState().currency;
   const m = useMisc.getState();
+  const realm = realmProfile(p?.homeParadise, m.worldName, p?.location);
 
   const core = (name: string, value: unknown, desc?: string) =>
     rows.push({ name, value: value == null ? '' : String(value), group: '核心游戏态', desc });
@@ -62,7 +64,7 @@ export function runtimeVarCatalog(): RuntimeVarRow[] {
   { const cd = useCharacters.getState().characters['B1'];
     core('主角.技能清单', (cd?.skills ?? []).map((s) => s.name).filter(Boolean).join('、'), '主角当前技能名·顿号分隔（仅名称）');
     core('主角.天赋清单', (cd?.traits ?? []).map((t) => t.name).filter(Boolean).join('、'), '主角当前天赋名·顿号分隔（仅名称）'); }
-  core('主角.位置', p?.location, '当前所处位置');
+  core('主角.位置', realm.location, '当前所处位置');
   core('主角.世界之源', p?.worldSource, '当前任务世界累计世界之源');
   core('主角.属性点', p?.attrPoints, '可用属性点余额');
   // 基础六维
@@ -81,7 +83,7 @@ export function runtimeVarCatalog(): RuntimeVarRow[] {
   // 货币（按钱包动态展开）
   for (const [k, v] of Object.entries(cur ?? {})) core(`货币.${k}`, v, '货币余额');
   // 世界 / 时间
-  core('世界.名', m.worldName, '当前所在世界');
+  core('世界.名', m.worldName ? realm.worldName : '', '当前所在世界');
   core('世界.乐园时间', m.paradiseTime, '主神空间时间');
   core('世界.世界时间', m.worldTime, '任务世界时间');
   core('世界.天气', m.weather, '当前天气');

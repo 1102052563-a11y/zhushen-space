@@ -13,7 +13,7 @@ const quote = (postId: string) => ({ postId, fromName: '道友', price: 15, qty:
 let reply: (value: unknown) => void;
 beforeEach(() => {
   vi.spyOn(api, 'apiChatFallback').mockImplementation(() => new Promise(resolve => {
-    reply = value => resolve({ content: JSON.stringify(value), api: config });
+    reply = value => resolve({ content: typeof value === 'string' ? value : JSON.stringify(value), api: config });
   }));
   useChannel.setState({ channelApi: config, channelUseSharedApi: false, messages: [], settings: { ...initial.settings, enabled: true } });
   useMisc.setState({ worldName: '天城', localCurrencyName: '石币' });
@@ -59,6 +59,16 @@ it('系统回收保留原世界的当地货币，忽略未询价的物品和错�
   const prices = genSellQuotes(['a', 'b'].map(id => ({ id, name: '货物', gradeDesc: '白色', category: '杂物', qty: 1 })));
   reply({ quotes: [{ id: 'a', price: '32', currency: '石币' }, { id: 'b', price: '-50' }, { id: 'x', price: 5 }] });
   expect(await prices).toEqual({ a: { price: 32, currency: '石币' } });
+});
+
+it('补货兼容完整回复中的尾逗号和币种空格，拒绝未知币种及截断回复', async () => {
+  const row = '{"name":"铜矿","price":36,"qty":3,"currency":" 乐园币 "}';
+  const complete = genShopItems();
+  reply('{"items":[' + row + ',' + row.replace('乐园币', '不明币') + ',]}');
+  expect(await complete).toEqual([{ name: '铜矿', price: 36, qty: 3, currency: '乐园币' }]);
+  const partial = genShopItems();
+  reply('{"items":[' + row + ',{"name":"药');
+  expect(await partial).toEqual([]);
 });
 
 it('补货丢弃空名、负价和非整数数量，切换世界后拒绝整批旧商品', async () => {

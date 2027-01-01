@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
+import { restoredExchanges, type WorldExchange } from '../systems/worldExchangeData';
 
 /* ════════════════════════════════════════════════════════════════════
    世界记录 / 世界志（drpg-worldrecord）
@@ -123,6 +124,7 @@ let _seq = 0;
 function newId(): string { return `wr_${Date.now().toString(36)}_${(_seq++).toString(36)}`; }
 
 interface WorldRecordState {
+  exchanges: WorldExchange[];
   records: WorldRecord[];
   activeId: string | null;      // 当前所在世界的记录 id（其世界观注入正文）
 
@@ -155,6 +157,7 @@ interface WorldRecordState {
 export const useWorldRecord = create<WorldRecordState>()(
   persist(
     (set, get) => ({
+      exchanges: [],
       records: [],
       activeId: null,
 
@@ -240,9 +243,15 @@ export const useWorldRecord = create<WorldRecordState>()(
       getActive: () => { const a = get().activeId; return a ? get().records.find((r) => r.id === a) : undefined; },
       priorLeftByName: (name) => { const nn = normWorldName(name); return get().records.filter((r) => r.status === 'left' && normWorldName(r.name) === nn); },
 
-      clearAll: () => set({ records: [], activeId: null }),
+      clearAll: () => set({ records: [], activeId: null, exchanges: [] }),
     }),
-    { name: 'drpg-worldrecord' },
+    {
+      name: 'drpg-worldrecord',
+      merge: (saved, current) => {
+        const data = saved as Partial<WorldRecordState> | undefined;
+        return { ...current, ...data, exchanges: restoredExchanges(data?.exchanges) };
+      },
+    },
   ),
 );
 

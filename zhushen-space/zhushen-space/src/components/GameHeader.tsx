@@ -8,9 +8,9 @@ import { isDesktop } from '../platform';
 import { useMisc } from '../store/miscStore';
 import { useSettings } from '../store/settingsStore';
 import type { PanelId } from '../systems/panelNavigation';
-import { isHomeWorld } from '../systems/playerVitals';
+import { realmProfile } from '../systems/realmIdentity';
 import { TaskShortcut } from './TaskShortcut';
-import { compactClock, withoutWorldPrefix } from '../systems/displayClock';
+import { compactClock, realmClock, withoutWorldPrefix } from '../systems/displayClock';
 import GameGlyph from './GameGlyph';
 import './gameSurface.css';
 import WeatherFx from './WeatherFx';
@@ -44,19 +44,19 @@ export const GameHeader = memo(function GameHeader({
   const miscWeatherFxCss = useMisc((s) => s.weatherFxCss);
   const miscWeatherFxKey = useMisc((s) => s.weatherFxKey);
   const weatherFxOn      = useSettings((s) => s.weatherFx);
-  const home = isHomeWorld(miscWorldName);
   const homeName = usePlayer(s => s.profile.homeParadise);
+  const location = usePlayer(s => s.profile.location);
   const worldSource = usePlayer(s => s.profile.worldSource);
-  const worldName = miscWorldName || homeName || '轮回乐园';
+  const { hub: home, worldName } = realmProfile(homeName, miscWorldName, location);
   // 世界之源按任务世界累计，存档已是百分数，超过 100% 仍显示实际值。
   const source = !home && miscWorldName?.trim() ? `${Math.round((Number(worldSource) || 0) * 10) / 10}%` : '';
-  const paradise = miscParadiseTime.trim();
-  const local = home && paradise ? '' : miscWorldTime.trim();
+  const paradise = realmClock(miscParadiseTime, homeName);
+  const local = home ? (paradise ? '' : realmClock(miscWorldTime, homeName)) : miscWorldTime.trim();
   const showLocal = local && local !== paradise;
   // 存档中的时间可能已经带有历法、世界名前缀，标题和标签已展示这部分。
   const paradiseValue = paradise.replace(/^轮回历[\s·：:]*/, '') || paradise;
   const clocks = [
-    { label: '轮回历', value: withoutWorldPrefix('轮回乐园', paradiseValue) },
+    { label: '轮回历', value: paradiseValue },
     { label: '当地', value: showLocal ? withoutWorldPrefix(worldName, local) : '' },
   ].filter(clock => clock.value).map(clock => ({ ...clock, brief: compactClock(clock.value) }));
   const title = [worldName, source && '世界之源 ' + source, paradise && '轮回历 ' + paradiseValue, showLocal && '当地 ' + local, miscWeather]

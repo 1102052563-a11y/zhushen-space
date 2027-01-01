@@ -8,7 +8,7 @@ const worldPath = '/世界/时间', calendarPath = '/杂项/轮回历';
 export function repairOpeningClock(before: Row, after: Row, patch: VerifiedPatch, notes: string[]) {
   const old = object(before.世界), world = object(after.世界), misc = object(after.杂项);
   const home = object(before.主角档案).所属乐园;
-  if (old.时间 || object(before.杂项).轮回历 || typeof home !== 'string' || !/^[\p{Script=Han}]{1,12}乐园$/u.test(home) ||
+  if (old.时间 || object(before.杂项).轮回历 || typeof home !== 'string' || !/^[\p{L}\p{N}]{1,24}$/u.test(home) ||
       (old.名称 && old.名称 !== home) || world.名称 !== old.名称 || object(after.主角档案).所属乐园 !== home ||
       typeof world.地点 !== 'string' || world.地点.split(/[·・]/, 1)[0] !== home) return;
   const label = world.时间;

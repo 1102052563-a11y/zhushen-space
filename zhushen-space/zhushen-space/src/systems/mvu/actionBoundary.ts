@@ -1,4 +1,5 @@
 import { paymentDirection } from './tradePayment';
+import { isRealmOpening } from '../realmIdentity';
 import { goodsEvidence, currencyOf } from './tradeEvidence';
 import { row, type Data } from './nativePatch';
 import type { VerifiedPatch } from './protocol';
@@ -45,7 +46,7 @@ export function preserveInquiryJob(input: string, story: string, before: Data, a
 
 /** 在已有结算事务的工作副本上核对。只拦下不相容的更新组，不补写价款、商品或任务。 */
 export function checkAction(input: string, story: string, before: Data, after: Data, patch: VerifiedPatch) {
-  const opening = /^#\s*轮回乐园[·・]开局/.test(input);
+  const opening = isRealmOpening(input);
   const action = opening ? '' : input.split(/\n(?:【(?:本轮判定|检定|行动检定|系统盲骰|D20|骰点)|<dice\b)/i)[0]
     .normalize('NFKC').replace(/\s+/g,'').slice(0,3500);
   const asking = question.test(action) && !signed.test(action);

@@ -1,10 +1,12 @@
 import { memo, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useMisc } from '../store/miscStore';
+import { usePlayer } from '../store/playerStore';
+import { realmProfile } from '../systems/realmIdentity';
 import { useSettings } from '../store/settingsStore';
 import { useCalendar } from '../store/calendarStore';
 import { pickThreads, pickQuests, stripTime, weatherGlyph } from '../systems/storyStrip';
-import { compactClock, withoutWorldPrefix } from '../systems/displayClock';
+import { compactClock, realmClock, withoutWorldPrefix } from '../systems/displayClock';
 import { questDeadlineText } from '../systems/questRings';
 import { threadCandidates } from '../systems/storyMemory/plotThreads';
 import { extractMonthDay, visibleIn, daysFrom, sortByDate, dateLabel, TYPE_META, type AlmanacItem } from '../systems/calendar';
@@ -47,6 +49,8 @@ const StoryStrip = memo(function StoryStrip() {
     worldName: s.worldName, worldTime: s.worldTime, paradiseTime: s.paradiseTime, weather: s.weather,
   })));
   const turn = useMisc((s) => s.turnCount);
+  const home = usePlayer(s => s.profile.homeParadise);
+  const location = usePlayer(s => s.profile.location);
   const tasks = useMisc(useShallow((s) => s.tasks));
   const storyThreads = useMisc(s => s.storyThreads);
   const memory = useMisc(s => s.storyMemory);
@@ -85,7 +89,12 @@ const StoryStrip = memo(function StoryStrip() {
 
   if (!cfg.on) return null;
   const staleN = threads.filter((t) => t.stale).length;
-  const timeText = time.worldTime || time.paradiseTime;
+  const scene = realmProfile(home, time.worldName, location);
+  const world = time.worldName ? scene.worldName : '';
+  const local = scene.hub ? realmClock(time.worldTime, scene.name) : time.worldTime;
+  const paradise = realmClock(time.paradiseTime, scene.name);
+  const timeText = local || paradise;
+  const clockText = stripTime(world, timeText, time.weather);
   const showTime = cfg.time && !!(timeText || time.weather);
   if (!showTime && !quests.length && !threads.length && !alm.items.length) return null;   // 全空 → 不打扰正文
 
@@ -100,8 +109,8 @@ const StoryStrip = memo(function StoryStrip() {
           <button type="button" aria-label="时间与天气" aria-expanded={open === 'clock'} onClick={() => toggle('clock')}
             className="px-3 py-1.5 flex items-center gap-1.5 min-w-0 flex-[1_0_6rem] hover:bg-god/5">
             {time.weather && <span title={`天气：${time.weather}`}>{weatherGlyph(time.weather)}</span>}
-            <span className="truncate text-dim/80 max-sm:hidden" title={stripTime(time.worldName, timeText, time.weather)}>{stripTime(time.worldName, timeText, time.weather)}</span>
-            <span className="truncate sm:hidden">{compactClock(withoutWorldPrefix(time.worldName, timeText)) || time.weather}</span>
+            <span className="truncate text-dim/80 max-sm:hidden" title={clockText}>{clockText}</span>
+            <span className="truncate sm:hidden">{compactClock(withoutWorldPrefix(world, timeText)) || time.weather}</span>
             <span aria-hidden="true" className="text-dim/70">{open === 'clock' ? '▴' : '▾'}</span>
           </button>
         )}
@@ -132,9 +141,9 @@ const StoryStrip = memo(function StoryStrip() {
       </div>
 
       {open === 'clock' && <div className="border-t border-edge px-3 py-2 space-y-1 text-slate-300 break-words max-h-[32dvh] overflow-auto">
-        <div className="text-god">{time.worldName}</div>
-        {time.worldTime && <p>当地　{withoutWorldPrefix(time.worldName, time.worldTime)}</p>}
-        {time.paradiseTime && <p>轮回历　{time.paradiseTime.replace(/^轮回历[\s·：:]*/, '')}</p>}
+        <div className="text-god">{world}</div>
+        {local && <p>当地　{withoutWorldPrefix(world, local)}</p>}
+        {paradise && <p>轮回历　{paradise.replace(/^轮回历[\s·・：:]*/, '')}</p>}
         {time.weather && <p>天气　{time.weather}</p>}
       </div>}
       {open === 'quest' && (

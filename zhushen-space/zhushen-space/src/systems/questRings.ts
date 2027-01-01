@@ -51,15 +51,21 @@ export function ringLabel(rings: QuestRing[], current?: number) {
   return done ? '已达成 ' + done + '/' + total + ' 环' : '已公开 ' + total + ' 环';
 }
 
+// 任务时限中「首日」与「第一日」等价。只在比较两个任务时刻时转换，原文和存档时钟不变。
+export function questClockDay(value: string) {
+  return value.replace(/(^|[\s·・])首日(?=\s*(?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?\s*$)/, '$1第一日');
+}
+
 /** 有完整时分且时间基准一致时才显示剩余时间。原文截止日期总是保留。 */
 export function questDeadlineText(now: string, end?: string) {
   if (!end) return '';
   const clock = /(?:[01]?\d|2[0-3])[:：][0-5]\d/;
   if (!clock.test(now) || !clock.test(end)) return end;
-  const from = statusClockMinutes(now), until = statusClockMinutes(end);
+  const startClock = questClockDay(now), endClock = questClockDay(end);
+  const from = statusClockMinutes(startClock), until = statusClockMinutes(endClock);
   if (from == null || until == null) return end;
-  const shift = statusClockShift({ worldTime: now, paradiseTime: '' }, { worldTime: end, paradiseTime: '' });
-  const dated = datedMinutes(now, end);
+  const shift = statusClockShift({ worldTime: startClock, paradiseTime: '' }, { worldTime: endClock, paradiseTime: '' });
+  const dated = datedMinutes(startClock, endClock);
   const minutes = dated ?? until - from - shift;
   if (Math.abs(minutes) > 31 * 1440 || (dated == null && minutes <= 0 && (!/[日号天]/.test(end) || !/[日号天]/.test(now)))) return end;
   return end + (minutes > 0 ? ' · 剩' + fmtMinutes(minutes) : ' · 已到时，请核对进度');

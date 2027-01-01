@@ -372,6 +372,25 @@ it.each(['新回退点', '旧回退点', '普通旧档'])('首次入场前没有
   }
 });
 
+it('普通旧档同时缺少世界志和背包时卸下当前行程、货架和赎回凭证，保留物品与个人仓库', async () => {
+  const id = await saveSlot(null, '早期存档', previous, false);
+  const stores = db.slots.get(id)!.data.stores;
+  delete stores['drpg-worldrecord'];
+  delete stores['drpg-items'];
+  const inventory = {
+    items: [{id:'I_B1_01', name:'行囊'}],
+    personalVault: [{id:'I_B1_02', name:'封存道具'}],
+    currency:{乐园币:86},
+  };
+  localStorage.setItem('drpg-items', JSON.stringify({ state: {...inventory,shopBuybacks:[{id:'claim-a'}]} }));
+  localStorage.setItem('drpg-worldrecord', JSON.stringify({state:{
+    activeId:'new',records:[{id:'new',status:'active'}],exchanges:[{id:'new'}],
+  }}));
+  expect(await loadSlot(id)).toBe(true);
+  expect(localStorage.getItem('drpg-worldrecord')).toBeNull();
+  expect(JSON.parse(localStorage.getItem('drpg-items')!).state).toEqual(inventory);
+});
+
 it.each([true, false])('已有世界志时保留档案和草稿，不沿用另一趟行程，回退 %s', async undo => {
   const key = 'drpg-worldrecord';
   const old = { records: [{ id: 'a', status: 'left' }, { id: 'b', status: 'draft' }], activeId: null };

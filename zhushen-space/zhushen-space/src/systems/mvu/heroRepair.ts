@@ -165,19 +165,30 @@ function itemText(data: Row, path: string, value: string, paths: Map<string, num
 }
 
 function fillableText(data: Row, path: string, value: string, paths: Map<string, number>, story: string) {
-  const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+|附加信息\/种族)$/.exec(path);
+  const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+|附加信息\/(?:种族|所属势力)|背包\/I_C\d{1,12}_\d+\/备注)$/.exec(path);
   if (npc) {
     const [, id, key] = npc;
     if (paths.has('/在场NPC') || paths.has('/在场NPC/' + id) || !object(data.在场NPC) ||
         !Object.hasOwn(data.在场NPC, id)) return false;
     const row = data.在场NPC[id];
     if (!object(row)) return false;
-    // 精简视图省略空种族，但完整快照已预留此键。位置、势力和自定义信息不在此处推断。
-    if (key === '附加信息/种族') {
+    // 精简视图省略预留空栏。仅补固定角色字段，不猜测位置或自定义资料。
+    if (key.startsWith('附加信息/')) {
       const locks = row._锁定;
       return row.在场 === true && object(row.附加信息) && !paths.has('/在场NPC/' + id + '/附加信息') &&
         Array.isArray(locks) && !locks.includes('附加信息') && !locks.includes(key) &&
-        unlockedText(row.附加信息, '种族', value, locks);
+        unlockedText(row.附加信息, key.slice(5), value, locks);
+    }
+    if (key.startsWith('背包/')) {
+      const itemId = key.split('/')[1], bag = '/在场NPC/' + id + '/背包';
+      if (row.在场 !== true || !itemId.startsWith('I_' + id + '_') || !object(row.背包) ||
+          !Object.hasOwn(row.背包, itemId) || paths.has(bag) || paths.has(bag + '/' + itemId) ||
+          !Array.isArray(row._锁定) || row._锁定.includes('背包') || row._锁定.includes(key)) return false;
+      const item = row.背包[itemId];
+      if (!object(item) || item._编号 !== itemId || item.已锁定 !== false) return false;
+      const pins = item.锁定字段;
+      return unlockedText(item, '备注', value, pins === undefined ? [] :
+        typeof pins === 'string' ? pins.split('、') : null);
     }
     // 生图标签是普通回合可写文本，不扩展独立补档权限。
     if (key !== '生图标签' && !npcProfileFillFields.includes(key)) return false;

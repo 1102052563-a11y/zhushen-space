@@ -30,6 +30,7 @@ import { getSettlementWhitelist } from './settlementSelection';
 import { useNpcEvo } from '../store/npcEvoStore';
 import { PRESENCE_RULE, TURN_PLAN_RULE } from './turnPlan';
 import { isHomeWorld } from './worldScope';
+import { realmBrief, realmIdentity } from './realmIdentity';
 import { contextForMacros } from './mvu/context';
 import { buildMvuSnapshot } from './mvu/snapshot';
 import { formatMvuMacro } from './mvu/protocol';
@@ -112,10 +113,12 @@ function addNarrativeRules({ budget, userInput, questKillTierRule, mvu }: Narrat
   if (!mvu) addRule('HP_EP结算输出', '前端规则 · HP/EP 结算输出', VITALS_SETTLEMENT_EMIT_RULE);
   addRule('主角会死亡', '前端规则 · 主角会死·非不死之身', PLAYER_MORTALITY_RULE);
 
+  const { worldName, contractors, worldTier } = useMisc.getState();
+  const home = !worldName?.trim() || isHomeWorld(worldName);
+  const player = usePlayer.getState().profile;
+  addRule('所属乐园', '前端数据 · 乐园归属与设施', realmBrief(player.homeParadise, worldName, player.location, requestsSettlement(userInput)));
   addSceneData(addRule, mvu);
   addRule('击杀阶位上限', '前端规则 · 击杀阶位上限', questKillTierRule);
-  const { worldName, contractors, worldTier } = useMisc.getState();
-  const home = isHomeWorld(worldName || '');
   if (contractors?.count && !home) {
     addRule('其他契约者人口', '前端数据 · 本世界其他契约者', `【本世界·其他契约者】本世界现存约 **${contractors.count} 名**其他契约者${contractors.note ? `（${contractors.note}）` : ''}，各自在本世界执行任务。**本世界不是单机**——可自然安排主角遇见/听闻他们：交易、结盟、火并、情报交换、榜单/悬赏、目睹某契约者陨落或撤离等，让世界有"人气"与竞争感；数量多则更热闹、骤减则更肃杀。
 - **克制出场（别乱入·别硬塞）**：多数回合根本不必让其他契约者露面；只在剧情自然需要时才带出、一次一两个、点到为止，**别喧宾夺主、别每回合硬塞、别为凑热闹而无端新增角色**。${worldTier ? `
@@ -141,7 +144,8 @@ function addNarrativeRules({ budget, userInput, questKillTierRule, mvu }: Narrat
     addRule('五阶前禁深渊', '前端规则 · 五阶前禁「深渊」词', ABYSS_LOCK_RULE);
   }
   if (!home) {
-    addRule('土著不知契约者', '前端规则 · 任务世界土著不识破契约者身份', NATIVE_UNAWARE_RULE);
+    addRule('土著不知契约者', '前端规则 · 任务世界土著不识破契约者身份',
+      NATIVE_UNAWARE_RULE.replace('由轮回乐园降临', '由所属乐园降临'));
     addRule('当地货币报酬', '前端规则 · 任务世界本地报酬走当地货币', LOCAL_CURRENCY_RULE);
   }
   addRule('战斗技能与数值', '前端规则 · 战斗·技能运用+数值合理性', COMBAT_SKILL_NUMERIC_RULE);
@@ -198,7 +202,11 @@ function addSceneData(addRule: AddRule, mvu = false) {
 }
 
 function addSettlementRules(addRule: AddRule, userInput: string) {
-  addRule('任务世界结算', '前端规则 · 任务世界结算（本回合触发）', WORLD_SETTLEMENT_RULE, 'WORLD_SETTLEMENT_RULE');
+  const realm = realmIdentity(usePlayer.getState().profile.homeParadise);
+  const settlementRules = WORLD_SETTLEMENT_RULE
+    .replaceAll('专属房间', () => realm.room)
+    .replace('你已返回轮回乐园', () => '你已返回' + realm.name);
+  addRule('任务世界结算', '前端规则 · 任务世界结算（本回合触发）', settlementRules, 'WORLD_SETTLEMENT_RULE');
   addRule('世界结算思维链', '前端规则 · 世界结算思维链（本回合触发）', WORLD_SETTLEMENT_COT_RULE, 'WORLD_SETTLEMENT_COT_RULE');
   const world = useMisc.getState();
   const { worldName, worldTier } = world;

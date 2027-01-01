@@ -62,6 +62,18 @@ function canMerge(key: string) {
   return !!key && !key.startsWith('_') && !['constructor', 'prototype', 'op', 'path', 'from', 'to', 'value'].includes(key);
 }
 
+// 只核对指令的外形；路径权限和变量类型仍交给原协议逐项检查。
+function completeOperation(row: unknown) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  const op = row as Record<string,unknown>, count = Object.keys(row).length;
+  const path = (s:unknown) => typeof s === 'string' && s.startsWith('/') && s.length > 1;
+  if (op.op === 'move') return count === 3 && path(op.from) && path(op.to);
+  if (!path(op.path)) return false;
+  if (op.op === 'remove') return count === 2;
+  return count === 3 && Object.hasOwn(row,'value') &&
+    (op.op === 'replace' || op.op === 'insert' || op.op === 'delta' && Number.isFinite(op.value));
+}
+
 function readArray(body: string, mode: EnvelopeMode, note = '',
   boundary: 'normal' | 'outer' | 'recheck' = 'normal'): { patch: unknown; note?: string } {
   const complete = mode !== 'strict' && body.startsWith('[') && body.endsWith(']');
@@ -111,7 +123,21 @@ function readArray(body: string, mode: EnvelopeMode, note = '',
       } else if (c === '[') arrays++;
       else if (c === ']') arrays--;
       else if (c === '{') keys.push(new Map());
-      else if (c === '}') keys.pop();
+      else if (c === '}') {
+        // 仅操作已闭合、下一条或最外层数组的结束位置明确时，移除一个无配对的 }。
+        // 整批严格重读，不叠加补括号、去逗号、合并字段等修复。
+        if (repair && boundary === 'normal' && arrays === 1 && !keys.length && previous === '}' &&
+            !chunks.length && !duplicates && missing < 0) {
+          const next = skipSpaces(i + 1);
+          if (next === body.length - 1 || body[next] === ',' && body[skipSpaces(next + 1)] === '{') {
+            const {patch} = readArray(body.slice(0,i) + body.slice(i+1), 'strict', '', 'recheck');
+            if (Array.isArray(patch) && patch.length > index && patch.every(completeOperation)) {
+              return {patch, note:note + '已移除 JSONPatch 第' + (index + 1) + '条操作后多余的右花括号，未更改操作或值。'};
+            }
+          }
+        }
+        keys.pop();
+      }
       else if (c === ',' && /["0-9el}\]]/.test(previous)) {
         const next = body[skipSpaces(i + 1)];
         if (arrays === 1 && !keys.length) index++;

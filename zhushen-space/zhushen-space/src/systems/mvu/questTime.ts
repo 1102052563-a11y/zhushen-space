@@ -1,5 +1,6 @@
 import { cnNum, earlyMonthDay } from '../calendar';
 import { compareWorldTimes, parseWorldTime } from '../evoGuard';
+import { questClockDay } from '../questRings';
 import { advanceClock, clockFormat, parseDurationMinutes, statusClockMinutes } from '../gameClock';
 import { boundedNumber } from './limits';
 import { isRelaxedMvu } from './relaxed';
@@ -90,7 +91,14 @@ function checkDeadline(start: string, end: string, label: string, deferred: bool
   }
   const named = (s: string) => /([^\d\s·・]+月)\s*(\d{1,2})[日号]/.exec(s);
   const oldDay = named(start), nextDay = named(end);
-  const order = compareWorldTimes(start, end);
+  const startClock = questClockDay(start), endClock = questClockDay(end);
+  if (startClock !== start || endClock !== end) {
+    // 「原生世界·渡口 首日」中的首个间隔号并不一定分隔世界与日期。
+    const prefix = (s: string) => s.match(/^(.*?)第\s*[\d零〇一二两三四五六七八九十]+\s*[日天]/)?.[1].trim();
+    const first = prefix(startClock), last = prefix(endClock);
+    if (first && last && first !== last) fail('截止时间不能跨世界');
+  }
+  const order = compareWorldTimes(startClock, endClock);
   if (order === 'forward') return;
   if (order === 'unknown' && oldDay && nextDay) {
     if (oldDay[1] !== nextDay[1]) {

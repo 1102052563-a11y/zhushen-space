@@ -15,6 +15,27 @@ const chain: MiscTask = { ...main, mvuChain:true,
 const side: MiscTask = { ...main, id:'T_2', name:'转交日志', kind:'支线' };
 const hidden: MiscTask = { ...side, id:'T_3', name:'还原真相', hiddenQuest:true };
 
+describe('主线固定权重', () => {
+  it.each([1,2,3,4,5,12])('%s 个必选环不放大主线评分，真实高难挑战仍有晋升资格', count => {
+    const task={...chain,rings:Array.from({length:count},(_,i)=>({idx:i+1,goal:'目标'+i,status:'done' as const}))};
+    const plan=evaluate({worldSource:80,sharedMain:true,tasks:[task,hidden],
+      journal:[{...event,taskId:hidden.id,kind:'隐藏',amount:20,distinction:'重大隐藏'}]});
+    expect(plan).toMatchObject({mainStages:count,mainRatingUnits:4,effectiveCount:5,grade:'S+'});
+    expect(evaluate({worldSource:80,sharedMain:true,tasks:[task]}).grade).toBe('S');
+  });
+  it('跳过或待续的必选环不会获得完整权重，强行回归无收益', () => {
+    const skipped={...chain,rings:chain.rings!.map(r=>r.idx===2?{...r,status:'skipped' as const}:r)};
+    expect(evaluate({sharedMain:true,tasks:[skipped]})).toMatchObject({mainStages:3,mainStagesTotal:4,mainRatingUnits:3});
+    expect(evaluate({sharedMain:true,tasks:[{...chain,awaitingNextRing:true}],forced:true}))
+      .toMatchObject({complete:false,forced:true,grade:'E',amount:0});
+  });
+  it('同一完整主线在旧结算保留原环数和档位，新结算只折算一次', () => {
+    const tasks=[{...chain,rings:chain.rings!.slice(0,2)}];
+    expect(evaluate({worldSource:20,tasks})).toMatchObject({mainStages:2,effectiveCount:2,grade:'A-'});
+    expect(evaluate({worldSource:30,tasks,sharedMain:true})).toMatchObject({mainStages:2,effectiveCount:4,grade:'A+'});
+  });
+});
+
 describe('从世界之源到最终档位', () => {
   it('世界之源按下限取档，保留小数，不跨界四舍五入', () => {
     const cuts = [0,5,10,15,20,25,30,40,55,100];

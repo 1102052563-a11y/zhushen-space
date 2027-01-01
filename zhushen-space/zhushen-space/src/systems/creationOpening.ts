@@ -1,9 +1,11 @@
 import { displayAge, type CreationData } from './characterCreation';
 import { formatCreationTalent } from './creationTalent';
+import { realmIdentity } from './realmIdentity';
 
 /* 角色创建·开场白：用创建数据填充模板（设置里有自定义则用自定义） */
 export function buildOpening(d: CreationData, customOpening?: string, mvu = false): string {
   const custom = customOpening?.trim();
+  const realm = realmIdentity(d.paradise);
   const attrStr = `力${d.attrs.str} 敏${d.attrs.agi} 体${d.attrs.con} 智${d.attrs.int} 魅${d.attrs.cha} 幸${d.attrs.luck}`;
   const talentFull = formatCreationTalent(d);   // 天赋·正文固定格式整行（含评级/类型/等级/来源/效果/属性加成/简描）
   if (custom) {
@@ -19,6 +21,7 @@ export function buildOpening(d: CreationData, customOpening?: string, mvu = fals
       personalityDetail: d.personalityDetail || '', 性格描述: d.personalityDetail || '', 性格详情: d.personalityDetail || '',
       prevProfession: d.prevProfession || '普通人', 入园前职业: d.prevProfession || '普通人', 职业: d.prevProfession || '普通人',
       paradise: d.paradise, 乐园: d.paradise, 所属乐园: d.paradise,
+      乐园大厅: realm.hall, 乐园居所: realm.room, 乐园商店: realm.shop, 乐园播报: realm.notice,
       difficulty: d.difficulty, 难度: d.difficulty,
       appearance: d.appearance?.trim() || '（待你在后续描写中确立）', 外观: d.appearance?.trim() || '（待你在后续描写中确立）',
       talentName: d.talentName || '（无）', 天赋名: d.talentName || '（无）', 天赋: d.talentName || '（无）',
@@ -76,13 +79,13 @@ export function buildOpening(d: CreationData, customOpening?: string, mvu = fals
     `某种冷漠却并不敌意的目光，从上而下打量着你。那不是人类的视角，更像是在审阅一份可回收资源。`,
     `它向你伸出了一只手——不是肉体的手，而是一份连注释都冷冰冰的契约。`,
     `只要应答，你将被记录为「${park}·一阶预备契约者」，${talentRecord}，投放诸多世界。`,
-    `成功者获得力量、地位与不可名状之物。失败者，则被执行【强制处决】——灵魂拆解，全部收益与残渣一并回收。`,
+    `契约上列出了本园常见的委托方向——${realm.specialty}。正式任务下达时，将一并公示报酬、时限与失败条款。`,
     ...(talentTerms ? [`${talentIntro}：\n${talentTerms}`] : []),
     `没有人向你解释更多规则，因为在这里，"不清楚"本身也是一种测试。`,
     `黑暗深处，有某种东西在注视你。你伸出手。指尖碰到那枚悬浮的乐园印记。`,
     `——刺痛、自我剥离、数据化、编号写入。`,
-    `当意识再度聚拢时，你已经站在一座陌生而冰冷的大厅中。【${park}】的提示音在耳边响起：`,
-    `> 欢迎加入，契约者。\n${talentNotice}\n> ${contractNotice}\n> 请查看您的天赋与技能情况。\n> - 系统载入中……\n>   - 请做好准备。`,
+    realm.arrival,
+    `> 【${realm.notice}】${park}·${realm.hall}。欢迎加入，契约者。\n${talentNotice}\n> ${contractNotice}\n> 居所已分配至${realm.room}。补给可前往${realm.shop}。\n> 请查看您的天赋与技能情况。`,
     `从这一刻起，你的每一次"活着"，都将写在乐园的结算列表里。你将有三小时的时间适应环境，乐园将不会为你安排任务。`,
   ].join('\n\n');
 }

@@ -1,0 +1,94 @@
+.forge-shop {
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--c-ink));
+  overflow-wrap: anywhere;
+}
+.forge-shop .market-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.4fr;
+  gap: 3px;
+  padding: 6px 10px;
+}
+.market-tabs button, .market-line button, .market-qty button {
+  border-radius: var(--realm-radius, 7px);
+  color: rgb(var(--c-ink));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  min-block-size: 36px;
+  padding: 5px 10px;
+  background: rgb(var(--c-panel2)/.55);
+  border: 1px solid rgb(var(--c-edge));
+  touch-action: manipulation;
+}
+.forge-shop .market-tabs button { padding: 4px 1px; border-color: transparent; min-width: 0; }
+.market-tabs sup { color: rgb(var(--c-god)); font-size: 10px; margin-left: 2px; }
+.market-list, .market-footer { min-height: 0; padding: 10px 12px; font-size: 13px; }
+.market-list { overscroll-behavior: contain; }
+.market-list > .market-line:first-child { min-height: 38px; padding-bottom: 6px; }
+.market-list .market-line > span:not(.market-goods), .market-hint, .market-row p, .market-row small {
+  font-size: 12px;
+  color: rgb(var(--c-dim));
+  line-height: 1.6;
+}
+.market-hint { padding: 2px 3px 8px; }
+.market-row {
+  background: rgb(var(--c-panel)/.65);
+  border: 1px solid rgb(var(--c-edge));
+  border-radius: var(--realm-radius, 9px);
+  padding: 10px;
+}
+.market-row + .market-row { margin-top: 7px; }
+.market-row[data-picked=true] {
+  background: rgb(var(--c-god)/.065);
+  border-color: rgb(var(--c-god)/.6);
+}
+.market-line, .market-row label { display: flex; align-items: center; gap: 8px; }
+.market-row label { min-height: 42px; cursor: pointer; }
+.market-row label input { accent-color: rgb(var(--c-god)); }
+.market-goods { display: grid; min-width: 0; flex: 1; }
+.market-name { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; }
+.market-name strong { font-size: 14px; }
+.market-row b, .market-row label > small { max-width: 37%; text-align: right; }
+.market-row b { color: rgb(var(--c-gold)); font-size: 13px; }
+.market-row b.market-in { color: rgb(var(--c-god)); }
+.market-row p, .market-row p + .market-line { margin-top: 5px; }
+.market-qty { display: grid; grid-template-columns: 36px minmax(48px,1.3fr) 36px 1fr 1fr; gap: 5px; margin: 8px 0 4px; }
+.market-qty button { padding: 3px 2px; }
+.forge-shop .market-list .market-qty input {
+  width: 100%; min-width: 0; height: 36px; border: 1px solid rgb(var(--c-edge));
+  border-radius: var(--realm-radius, 7px); text-align: center; color: rgb(var(--c-ink)); background: rgb(var(--c-void)/.78);
+  font-size: 16px; appearance: textfield; -moz-appearance: textfield;
+}
+.market-qty input::-webkit-inner-spin-button, .market-qty input::-webkit-outer-spin-button { appearance: none; }
+.market-footer, .market-message { flex-shrink: 0; border-top: 1px solid rgb(var(--c-edge)); background: rgb(var(--c-panel)); }
+.market-message { padding: 7px 12px; color: rgb(var(--c-god)); font-size: 13px; }
+.market-footer .market-line { margin-top: 7px; }
+.market-line > :first-child { margin-inline-end: auto; }
+.market-line .market-submit {
+  background: rgb(var(--c-god)/.16); border-color: rgb(var(--c-god)/.6);
+  color: rgb(var(--c-god)); font-weight: 700; padding-inline: 16px;
+}
+.market-line button:disabled, .market-qty button:disabled { opacity: .48; cursor: not-allowed; }
+.market-bill { max-height: 14dvh; overflow-y: auto; line-height: 1.65; }
+.market-bill > div { display: grid; align-items: baseline; gap: 8px; grid-template-columns: 1fr 1.5fr 1fr; }
+.market-bill > div span:nth-child(2) { text-align: center; }
+.market-bill > div b { text-align: right; }
+.market-bill > span { color: rgb(var(--c-dim)); font-size: 12px; }
+@media (hover:hover) {
+  :is(.market-line, .market-qty, .market-tabs) button:not(:disabled):hover, .market-row:has(label):hover {
+    border-color: rgb(var(--c-god)/.6);
+  }
+}
+@media (max-width: 390px), (max-height: 600px) {
+  .forge-shop .market-list, .market-footer, .forge-shop .forge-balances { padding: 6px 8px; }
+  .forge-shop .forge-balances span b { font-size: 14px; }
+  .forge-shop .market-tabs { padding: 4px; }
+  .market-row { padding: 8px; }
+  .market-qty { gap: 4px; }
+}
+@media (max-height: 470px) {
+  .forge-shop .forge-balances { display: none; }
+  .forge-shop > header small { display: none; }
+  .forge-shop > header { padding-block: 4px; }
+}

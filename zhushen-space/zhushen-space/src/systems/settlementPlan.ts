@@ -3,14 +3,14 @@ import { usePlayer } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { playerTeamPerkAbilities } from '../store/adventureTeamStore';
-import { acceptedTask, creditedTask, countStages, gradeRewards, isAtLeast, worldRating, settlementPerks, type Grade } from './settlementGrade';
+import { acceptedTask, creditedTask, countStages, mainRatingUnits, gradeRewards, isAtLeast, worldRating, settlementPerks, type Grade } from './settlementGrade';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { normalizeTier, realmFromLevel, TIERS } from './derivedStats';
 import { questRings } from './questRings';
 import { isSuccessSettleStatus } from './questGuard';
 import { isHomeWorld, sameWorld } from './worldScope';
 import { responseFor } from './worldWill';
-import { currentWorldWill, currentSourceJournal, sameSourceWorld as sameRoot, type WorldSourceEntry } from './worldSource';
+import { currentWorldWill, currentSourceJournal, usesMainBudget, sameSourceWorld as sameRoot, type WorldSourceEntry } from './worldSource';
 
 export interface SettlementInputs {
   worldName: string;
@@ -95,6 +95,7 @@ export interface SettlementPlan {
   // R42 及更早的历史收据没有下列字段，按原面板读取，不重评或补发。
   effectiveCount?: number;
   mainStages?: number;
+  mainRatingUnits?: number;
   mainStagesTotal?: number;
   greedDone?: number;
   baseGrade?: Grade;
@@ -152,6 +153,7 @@ export interface PlanFacts {
   journal?: readonly WorldSourceEntry[];
   forced?: boolean;
   activeEffects?: readonly string[];
+  sharedMain?: boolean;
 }
 
 // 旧档混入重复提交时以已结案和已实领记录优先。结案前改写的临时描述不另计。
@@ -208,8 +210,9 @@ export function calculateSettlementPlan(facts: PlanFacts) {
     if (complete && event.currency === currency && unpaid && Number.isSafeInteger(unpaid) && unpaid > 0 &&
         Number.isSafeInteger(encounterAmount + unpaid)) encounterAmount += unpaid;
   }
-  const stages = countStages(mains,settlementComplete,journal);
-  const effectiveCount = stages.mainStages + stages.greedDone + completed.length;
+  const stages = countStages(mains,settlementComplete,journal, facts.sharedMain);
+  const mainUnits = facts.sharedMain ? mainRatingUnits(stages,complete) : stages.mainStages;
+  const effectiveCount = mainUnits + stages.greedDone + completed.length;
   const perfect = hiddenDone > 0 && failed === 0 && extras.length === completed.length &&
     stages.mainStages === stages.mainStagesTotal && mains.every(t => questRings(t).every(r => r.optional || r.status !== 'skipped'));
   const specialChallenge = journal.some(e =>
@@ -223,6 +226,9 @@ export function calculateSettlementPlan(facts: PlanFacts) {
     journal.some(e => e.kind === '战斗' && e.rank === '头目' && e.amount > 0));
   const { gradeUp, gold } = settlementPerks(facts.activeEffects ?? []);
   const rating = worldRating({worldSource,complete,forced,effectiveCount,perfect,specialChallenge,worldImpact,higherTier,gradeUp});
+  if (facts.sharedMain) rating.gradeReasons.unshift(
+    '主线验收 ' + stages.mainStages + '/' + stages.mainStagesTotal + ' 环，评级折算 ' + mainUnits +
+    ' 项。必选主线全部完成共计 30% 世界之源、折算 4 项，支线、隐藏和贪婪另计。');
   const rewards = gradeRewards(rating.grade,player,world);
   const goldSkillPoints = isAtLeast(rating.grade,'S') ? gold : 0;
   if (goldSkillPoints) rating.gradeReasons.push('已生效的结算条款奖励黄金技能点 +' + goldSkillPoints);
@@ -231,7 +237,7 @@ export function calculateSettlementPlan(facts: PlanFacts) {
     side:extras.length ? Math.round(100*completed.length/extras.length) : null,
     special:isAtLeast(rating.grade,'S+') ? 100 : null };
   return {worldName,worldTier,playerTier,worldSource,mainDone,sideDone,hiddenDone,failed,complete,forced,
-    tasks,scores, ...stages, effectiveCount,...rating,...rewards,currency,encounterAmount,goldSkillPoints,
+    tasks,scores, ...stages, ...(facts.sharedMain && {mainRatingUnits:mainUnits}), effectiveCount,...rating,...rewards,currency,encounterAmount,goldSkillPoints,
     promises:complete ? tasks.flatMap(taskPromises) : []} satisfies SettlementPlan;
 }
 
@@ -248,7 +254,7 @@ export function buildSettlementPlan(forced = false) {
   const result = calculateSettlementPlan({
     worldName: world.worldName, worldTier: world.worldTier, worldSource: profile.worldSource ?? 0,
     playerTier: normalizeTier(profile.tier) || realmFromLevel(profile.level), tasks: visitTasks(world),
-    journal: currentSourceJournal(), forced, activeEffects,
+    journal: currentSourceJournal(), sharedMain:usesMainBudget(), forced, activeEffects,
   });
   const w=currentWorldWill();
   if(w?.history.length) result.gradeReasons.push('世界稳定度 '+w.stability+'% · '+responseFor(w).level+

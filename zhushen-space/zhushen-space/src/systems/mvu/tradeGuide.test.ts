@@ -6,6 +6,12 @@ import { tradeGuide } from './tradeGuide';
 
 const full = buildTrades().rules;
 
+it('未接收的赠礼保留完整说明，旧楼反复重算不追加交接提示', () => {
+  const guide = tradeGuide(full, '', '钱伯把钱袋递到小周面前，等待答复。', '');
+  expect(guide).toContain('不写赠送、入库、入账或扣减');
+  expect(replayRules(replayRules(guide))).toBe(guide);
+});
+
 it('夺取工具时保留交接规则，旧楼重算也只补一次工具类型和原物品说明', () => {
   const legacy = full.slice(0, full.lastIndexOf('\n'));
   expect(tradeGuide(full, '', '他从对方手里夺下了对讲机。', '')).toBe(full);

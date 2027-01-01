@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { load } from 'js-yaml';
 import { useSettings } from '../../store/settingsStore';
 import { useNpc } from '../../store/npcStore';
-import { lkNpcField, useLocks } from '../../store/lockStore';
+import { lkItemField, lkNpcField, useLocks } from '../../store/lockStore';
 import { useCharacters } from '../../store/characterStore';
 import { useMisc } from '../../store/miscStore';
 import { captureContext, contextForMacros, projectMvuContext } from './context';
@@ -80,6 +80,81 @@ it.each([false, true])('宽松模式补齐精简视图中省略的档案栏，�
   expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{ content: '在门口核对通行证' }]);
   expect(ops).toEqual(raw);
 });
+
+it.each(['', '北桥巡队'])('在场人物的所属势力只允许补空栏或同值，原值「%s」',所属势力=>{
+  useNpc.getState().upsertNpc('C1',{gender:'男',extra:{所属势力,自定义:'保留'}});
+  const patch=[replace('/NPC/C1/小传','自幼在北桥长大。'),insert('/NPC/C1/附加信息/所属势力','北桥巡队')];
+  const plan=npcUpdate(patch);
+  expect(plan.issues,JSON.stringify(plan.issues)).toBeUndefined();
+  plan.apply!();
+  expect(useNpc.getState().npcs.C1).toMatchObject({lifeStory:'自幼在北桥长大。',extra:{所属势力:'北桥巡队',自定义:'保留'}});
+});
+const boot={id:'I_C1_01',name:'皮靴',category:'防具',effect:'防水',gradeDesc:'白色',quantity:1,equipped:false,addedAt:3};
+const notePath='/NPC/C1/物品/I_C1_01/备注';
+function npcUpdate(ops:object[], strict=false) {
+  const update='<UpdateVariable><Analysis>Guard.</Analysis><JSONPatch>'+JSON.stringify(ops)+'</JSONPatch></UpdateVariable>';
+  return prepareMvuSettlement('白榆在桥边出示巡队证，蹲下擦净皮靴上的泥。',{update},input,[],{relaxed:true,separate:true,strict});
+}
+it.each(['','已擦净泥迹'])('人物物品已有备注「%s」时安全补写，不更改数量、效果或既有记忆',notes=>{
+  useNpc.getState().upsertNpc('C1',{gender:'男',items:[{...boot,notes}],mvuLoadoutReady:{gear:true}});
+  const ops=[replace('/NPC/C1/外观','雨衣，皮靴'),insert(notePath,'已擦净泥迹'),
+    insert('/NPC/C1/记忆/-',{内容:'桥边核实了通行证'})];
+  const original=structuredClone(ops);
+  const plan=npcUpdate(ops);
+  expect(plan.issues,JSON.stringify(plan.issues)).toBeUndefined();
+  expect(ops).toEqual(original);
+  plan.apply!();
+  const n=useNpc.getState().npcs.C1;
+  expect(n.items.find(it=>it.id===boot.id)).toMatchObject({notes:'已擦净泥迹',quantity:1,effect:'防水'});
+  expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{content:'桥边核实了通行证'}]);
+});
+it('物品备注和所属势力不得绕过严格模式、已填档、人物锁、物品锁或重复操作',()=>{
+  const team=insert('/NPC/C1/附加信息/所属势力','北桥巡队'),note=insert(notePath,'本次已更新');
+  const data=()=>buildMvuSnapshot(input).data;
+  const check=(op:object)=>expect(()=>applyMvuPatch([op],data(),undefined,[],{relaxed:true})).toThrow(/insert/);
+  useNpc.getState().upsertNpc('C1',{items:[{...boot,notes:'旧记录'}],extra:{所属势力:'西桥'}});
+  check(team);check(note);
+  useNpc.getState().upsertNpc('C1',{items:[boot],extra:{所属势力:''}});
+  for(const op of [team,note]){
+    expect(()=>applyMvuPatch([op],data())).toThrow(/insert/);
+    expect(()=>applyMvuPatch([op,op],data(),undefined,[],{relaxed:true})).toThrow(/insert/);
+  }
+  for(const key of [lkNpcField('C1','extra'),lkNpcField('C1','所属势力')]){
+    useLocks.getState().lock(key,true);check(team);useLocks.getState().clearLocks();
+  }
+  for(const key of [lkNpcField('C1','items'),lkItemField(boot.id,'notes')]){
+    useLocks.getState().lock(key,true);check(note);useLocks.getState().clearLocks();
+  }
+  useNpc.getState().upsertNpc('C1',{items:[{...boot,locked:true}]});
+  check(note);
+  useNpc.getState().upsertNpc('C1',{items:[boot],onScene:false});
+  check(team);check(note);
+});
+const badPrivate=replace('/NPC/C1/私密档案',{当前心事:'不写入'});
+const visible=[replace('/NPC/C1/状态','守门'),replace('/NPC/C1/当前动机','巡桥'),
+  insert('/NPC/C1/记忆/-',{内容:'桥边已核验凭证'})];
+it('不适用档案的整栏写入仍明确拒绝，正确叙事保留，拒绝项按原始序号可核对',()=>{
+  useNpc.getState().upsertNpc('C1',{gender:'男'});
+  const ops=[...visible,badPrivate];
+  const strict=npcUpdate(ops,true);
+  expect(strict.plan.pending).toBeTruthy();
+  const plan=npcUpdate(ops);
+  expect(plan.issues).toMatchObject([{code:'MVU-400',indices:[3],level:'跳过'}]);
+  expect(plan.issues![0].reason).not.toContain('不写入');
+  plan.apply!();
+  const n=useNpc.getState().npcs.C1;
+  expect(n.privateArchive).toBeUndefined();
+  expect(n.status).toBe('守门');
+  expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{content:'桥边已核验凭证'}]);
+});
+it.each([badPrivate,replace('/NPC/C1/性别','女'),replace('/NPC/C1/生物强度','T1'),
+  insert('/NPC/C1/物品/-',{名称:'草药',类型:'材料',效果:'入药',数量:1,品级:'白色'})])(
+  '重复私密写入、身份或物品变动时不拆分关联数据 %#',op=>{
+    useNpc.getState().upsertNpc('C1',{gender:'男'});
+    const plan=npcUpdate([...visible,badPrivate,op]);
+    expect(plan.issues?.some(i=>i.indices?.includes(3)&&i.indices.includes(2))).toBe(true);
+    expect(useNpc.getState().npcs.C1.privateArchive).toBeUndefined();
+  });
 
 it.each(['', '人类'])('独立更新重复插入种族（原值「%s」）时同组状态和记忆一起生效', species => {
   useNpc.getState().upsertNpc('C1', { extra: { 种族: species, 自定义: '保留' } });

@@ -2,6 +2,7 @@
 // 每个返回 {role:'system',content}[]，由 callApi 拼进 sysPrompt 前。门控各看自己的开关。
 import { useSettings } from '../store/settingsStore';
 import { missionGuide } from './paradiseMission';
+import { realmProfile } from './realmIdentity';
 import { useFanfic } from '../store/fanficStore';
 import { useFact } from '../store/factStore';
 import { useCosmos, cosmosNameEq, cosmosPower, cleanCosmosName, type CosmosEntity } from '../store/cosmosStore';
@@ -152,7 +153,7 @@ export function playerCoreForStory(mvu = false) {
     p.identity && `身份:${p.identity}`,
     p.gender && `性别:${p.gender}`,
     p.race && `种族:${p.race}`,
-    p.location && `位置:${p.location}`,
+    p.location && `位置:${realmProfile(p.homeParadise, useMisc.getState().worldName, p.location).location}`,
     p.status && `当前状态:${p.status}`,
     p.statusEffects?.length && `限时状态:${p.statusEffects.map(e => e.name + (e.durationDesc || '')).join('、')}`,
     p.homeParadise && `所属乐园:${p.homeParadise}`,
@@ -212,9 +213,11 @@ export function buildWorldTimeInjection(mvu = false): { role: 'system'; content:
   const wt = (M.worldTime || '').trim();
   const wn = (M.worldName || '').trim();
   if (!pt && !wt && !wn) return [];
+  const p = usePlayer.getState().profile;
+  const current = realmProfile(p.homeParadise, wn, p.location);
   const wx = (M.weather || '').trim();
   const bits = [
-    wn && `当前世界:${wn}`,
+    wn && `当前世界:${current.worldName}`,
     pt && `轮回历·乐园时间:${pt}`,
     wt && `当前世界时间:${wt}`,
     wx && `天气:${wx}`,
@@ -356,7 +359,7 @@ export function buildQuestInjection(mvu = false, input = '', recent: string[] = 
       `- **大方向由任务线定、细节由你补全**：本回合正文要积极推动主角朝主线【当前环目标】行动并取得实质进展，把该目标落成具体的场景、人物、事件与冲突；不要让主线停滞、跑题或长期失联。\n` +
       `- 适时把"本环奖励 / 惩罚"自然呈现给主角（接近达成给奖励钩子、拖延或失误示惩罚代价），强化目标分量。\n` +
       `- **当前环目标在本轮正文中达成后**，立刻顺着"完成本环后下一环走向"把剧情导向下一环（系统随后会把下一环转为当前环，下回合继续据此推进）。\n` +
-      `- **强制环 vs 贪婪环**：强制环(保命底线)要积极推进、失败=死亡或重罚；贪婪环(可选·高潮之后)是"够强才来"的额外赌注，可推进但别逼玩家、失败只丢该环额外奖励。\n` +
+      `- **强制环 vs 贪婪环**：强制环按原任务验收，失败只按公示条款与实际豁免处理。贪婪环可自由选择，拒绝不挡回归，失败只丢该环额外奖励。\n` +
       `- **高潮(最后一个强制环)达成、且还有贪婪环时**：本回合要给主角一个"见好就收(主线已达成、可安全离场) 还是 接受隐藏委托·继续赌(进贪婪环)"的**选择点**——附贪婪环奖励预览 + 难度陡增/风险警告，让玩家在安全位置自己决定、别替他选。\n` +
       `- 支线：仅当当前场景/人物契合时按其当前目标自然推进，不喧宾夺主、不强行塞入。\n` +
       `- **唯一例外**：玩家本轮输入明确转向别处时以玩家为准（顺其自然写、系统会据正文重排路线）；除此之外都应朝当前环目标推进。\n` +

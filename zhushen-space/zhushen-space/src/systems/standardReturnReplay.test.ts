@@ -190,7 +190,8 @@ it.each([0, 25])('离线模拟常规后半程：续第三环、撤离验收、�
   expect(settlementTasks(misc())?.summary).toContain('完成主线：1 条');
 
   const plan = buildSettlementPlan();
-  expect(plan).toMatchObject({ complete: true, grade: 'S', score: 95, effectiveCount: 3, amount: 26000, encounterAmount: 0,
+  expect(plan).toMatchObject({ complete: true, grade: 'S', score: 95, mainStages: 3, mainStagesTotal: 3,
+    mainRatingUnits: 4, effectiveCount: 4, amount: 26000, encounterAmount: 0,
     attrPoints: 20, levels: 3, skillPoints: 8, goldSkillPoints: 0, chest: '稀有级', crystal: { size: '小', qty: 1 } });
   const before = { level: profile().level, currency: bag().currency };
   const totalPoints = plan.attrPoints;

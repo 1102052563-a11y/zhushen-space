@@ -11,6 +11,8 @@ import { readingFontStack } from '../systems/readingFonts';
 import { useMisc } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
 import { readingScene } from '../systems/readingScene';
+import { realmProfile } from '../systems/realmIdentity';
+import { realmClock } from '../systems/displayClock';
 import { extractHtmlFences, sanitizeHtmlBlock } from '../systems/htmlSanitize';
 import { useImageViewer } from '../store/imageViewerStore';
 import { useReadingChoices } from '../systems/readingChoices';
@@ -90,13 +92,16 @@ function DndOptions({ msg, latest }: { msg: ChatMessage; latest: boolean }) {
   </section>;
 }
 
-// 地点和时间是当前存档的状态，不能拿来标注旧楼。只有当前剧情订阅这三个字段。
+// 地点和时间是当前存档的状态，不能拿来标注旧楼。只有当前剧情订阅这些字段。
 function CurrentScene() {
   const world = useMisc(s => s.worldName);
   const time = useMisc(s => s.worldTime || s.paradiseTime);
   const location = usePlayer(s => s.profile.location);
   const showTime = useSettings(s => s.storyStrip.on && s.storyStrip.time);
-  const scene = readingScene(world, location, showTime ? time : '');
+  const home = usePlayer(s => s.profile.homeParadise);
+  const current = realmProfile(home, world, location);
+  const when = current.hub ? realmClock(time, current.name) : time;
+  const scene = readingScene(world ? current.worldName : '', current.location, showTime ? when : '');
   return <ReadingHeading title={scene.title} context={scene.context} />;
 }
 

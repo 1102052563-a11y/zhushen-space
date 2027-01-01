@@ -3,6 +3,7 @@ import { rollbackEvoDomains } from './saveManager';
 import { compressWithMark } from './compressedStorage';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
+import { useWorldRecord } from '../store/worldRecordStore';
 import { useVariables } from '../store/variableStore';
 import { VARIABLE_MODE_KEY, isMvuMode, useVariableMode } from '../store/variableMode';
 import { captureEvoSnapshot } from '../store/snapshotStore';
@@ -10,6 +11,26 @@ import { captureEvoSnapshot } from '../store/snapshotStore';
 const persisted = (state: any) => JSON.stringify({ state, version: 0 });
 
 describe('rollbackEvoDomains 回滚演化变量域（数据库引入②）', () => {
+  it('背包与赎回、世界货架同步回退，保留当前世界记录，旧档没有凭据时清空', () => {
+    const w = useWorldRecord.getState(), b = useItems.getState();
+    try {
+      const shelf = { id: 'world-a', slots: [{ id: 'reward', redeemed: false }] };
+      const claim = { id: 'buyback-a', price: 45 };
+      const personalVault = [{ id:'I_B1_05', name:'铁锭', quantity:1, category:'材料' }];
+      rollbackEvoDomains({ turn: 3, stores: {
+        'drpg-items': persisted({ items: [], personalVault, shopBuybacks: [claim], shopOrders: ['order-a'] }),
+        'drpg-worldrecord': compressWithMark(persisted({ activeId: 'wrong', exchanges: [shelf] })),
+      } });
+      expect(useWorldRecord.getState()).toMatchObject({ activeId: w.activeId, exchanges: [shelf] });
+      expect(useItems.getState()).toMatchObject({ personalVault, shopBuybacks: [claim], shopOrders: ['order-a'] });
+      rollbackEvoDomains({ turn: 2, stores: { 'drpg-items': persisted({ items: [] }) } });
+      expect(useWorldRecord.getState().exchanges).toEqual([]);
+      expect(useItems.getState()).toMatchObject({ personalVault: [], shopOrders: [], shopBuybacks: [] });
+    } finally {
+      useWorldRecord.setState(w);
+      useItems.setState(b);
+    }
+  });
   it('尚未落盘的初始变量也可回滚首次改动', () => {
     localStorage.removeItem('drpg-variables');
     const before = useVariables.getState().variables;

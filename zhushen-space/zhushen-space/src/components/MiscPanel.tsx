@@ -7,6 +7,8 @@ import { observeCodexTarget } from '../systems/codexFocus';
 import { useMisc, isMainQuest, type MiscTask, type QuestRing } from '../store/miscStore';
 import { useLocations, splitLocPath } from '../store/locationStore';
 import { usePlayer } from '../store/playerStore';
+import { realmProfile } from '../systems/realmIdentity';
+import { realmClock } from '../systems/displayClock';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { deliveryDraft, deliveryLines } from '../systems/taskDelivery';
 import { useComposer } from '../store/composerStore';
@@ -68,6 +70,9 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
   const paradiseTime = useMisc((s) => s.paradiseTime);
   const worldTime = useMisc((s) => s.worldTime);
   const worldName = useMisc((s) => s.worldName);
+  const home = usePlayer(s => s.profile.homeParadise);
+  const location = usePlayer(s => s.profile.location);
+  const scene = realmProfile(home, worldName, location);
   const weather = useMisc((s) => s.weather);
   const contractors = useMisc((s) => s.contractors) ?? { count: 0, note: '' };
   const profession = usePlayer((s) => s.profile.profession);
@@ -140,11 +145,11 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
         <div className="atlas-clock shrink-0 grid grid-cols-3 gap-px bg-edge border-b border-edge text-center">
           <div className="bg-panel px-2 py-2">
             <div className="text-[11px] font-mono text-dim/50">轮回历时间</div>
-            <div className="text-sm text-god font-mono mt-0.5 truncate">{paradiseTime || '—'}</div>
+            <div className="text-sm text-god font-mono mt-0.5 truncate">{realmClock(paradiseTime, scene.name) || '—'}</div>
           </div>
           <div className="bg-panel px-2 py-2">
-            <div className="text-[11px] font-mono text-dim/50">{worldName || '世界时间'}</div>
-            <div className="text-sm text-slate-200 font-mono mt-0.5 truncate">{worldTime || '—'}</div>
+            <div className="text-[11px] font-mono text-dim/50">{worldName ? scene.worldName : '世界时间'}</div>
+            <div className="text-sm text-slate-200 font-mono mt-0.5 truncate">{(scene.hub ? realmClock(worldTime, scene.name) : worldTime) || '—'}</div>
           </div>
           <div className="bg-panel px-2 py-2">
             <div className="text-[11px] font-mono text-dim/50">天气</div>

@@ -4,6 +4,7 @@ import { useGame } from '../store/gameStore';
 import { useMisc } from '../store/miscStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
+import { realmProfile } from './realmIdentity';
 import { getPrompt } from '../store/promptOverrideStore';
 import { activeApiRoute, endpointToConfig, resolveApiChain, useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
@@ -63,12 +64,15 @@ export function advisorContext(rows: readonly ChatMessage[], withStory: boolean)
   const tasks = advisorTasks();
   const threads = advisorThreads();
   const auto = threadCandidates(m.storyMemory, m.worldName);
+  const realm = realmProfile(p.homeParadise, m.worldName, p.location);
   const calendar = advisorCalendar();
   const actors = Object.values(useNpc.getState().npcs)
     .filter(n => n.onScene && !n.isDead && !n.archived && !n.frozenAt).slice(0, 10);
   const story = withStory ? recentStory(rows) : '';
   const text = [
-    trimTo('【当前位置】' + join([m.worldName || '轮回乐园', p.location, m.worldTime || m.paradiseTime, m.weather, '第 ' + m.turnCount + ' 回合']), 250),
+    trimTo('【当前位置】' + join([realm.worldName, realm.location, m.worldTime || m.paradiseTime, m.weather, '第 ' + m.turnCount + ' 回合']), 250),
+    p.homeParadise && trimTo('【所属乐园】' + realm.name + '，侧重' + realm.specialty + '。已接任务按原条款。' +
+      (realm.hub ? [realm.room, realm.shop, realm.forge, realm.trial].join('、') : ''), 155),
     trimTo('【主角】' + join([p.name, p.tier, p.profession,
       'HP ' + effectiveResource(v.hp, v.maxHp, hp) + '/' + hp, 'EP ' + effectiveResource(v.mp, v.maxMp, ep) + '/' + ep,
       p.status, p.statusEffects?.map(s => s.name).join('、')]), 320),

@@ -1,5 +1,6 @@
 import { paradiseForName } from '../../systems/paradiseThemes';
 import { ParadiseBanner } from '../ParadiseDesign';
+import { RealmTerms } from '../RealmTerms';
 import ParadiseSeal from '../ParadiseSeal';
 import { useCreationContent } from '../../store/creationContentStore';
 import { GENDERS, PARADISES, RACES } from '../../systems/characterCreation';
@@ -30,6 +31,7 @@ export function ParadiseFields({ draft, patch }: DraftFields) {
       {draft.paradiseCustom.trim() && <button type="button" className={accent}
         onClick={() => addParadise({ name: draft.paradiseCustom.trim() })}>存为自定义</button>}
     </div>}
+    <RealmTerms home={draft.paradise === '自定义' ? draft.paradiseCustom || '自定义' : draft.paradise} />
   </section>;
 }
 

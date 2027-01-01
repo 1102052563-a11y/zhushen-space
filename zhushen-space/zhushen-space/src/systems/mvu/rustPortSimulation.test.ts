@@ -181,8 +181,8 @@ it.each([['relaxed',0,false],['manual',0,false],['relaxed',300,false],['manual',
   const plan = buildSettlementPlan();
   expect(plan).toMatchObject(legacy
     ? { grade:'S', score:95, worldSource:102, amount:26000, attrPoints:20, levels:3, skillPoints:8 }
-    : { grade:'A+', score:80, worldSource:32, amount:12000, attrPoints:12, levels:2, skillPoints:5 });
-  expect(plan).toMatchObject({ effectiveCount:2, goldSkillPoints:0,
+    : { grade:'S-', score:90, worldSource:42, amount:19000, attrPoints:15, levels:2, skillPoints:6 });
+  expect(plan).toMatchObject({ mainStages:2, effectiveCount:legacy ? 2 : 4, goldSkillPoints:0,
     encounterAmount:0, chest:'稀有级', crystal:{ size:'小', qty:1 } });
   // 保留旧卡的 1900 币和 3 点。通关按新档位，独立承诺的首环报酬按原值另外发放。
   const paid = plan.amount + bonus;

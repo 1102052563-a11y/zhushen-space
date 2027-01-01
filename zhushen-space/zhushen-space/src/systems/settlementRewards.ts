@@ -17,10 +17,12 @@ const point = /(\bcharacter\.B1\.(?:realAttrPoints|attrPoints)|黄金技能点|�
 export function settlementRewards(text: string) {
   const card = /<世界结算>([\s\S]+?)<\/世界结算>/.exec(text);
   if (!card || /<system-warning\b/i.test(text)) return text;
+  // 仅在结算卡内归一同义字段，再走原有币种、冲突和零收益核对。正文和玩家存档保留原文。
+  const canonical = card[1].replace(/获得货币(?:总计|合计)(?=\s*\*{0,2}\s*[:：])/g, '获得货币');
   // 让“乐园币 +4,600 点”和“4,600 乐园币”共用同一套去重、币种与零收益保护。
-  text = text.replace(card[0], () => card[0].replace(/(获得货币\s*\**\s*[:：]\s*\**\s*)(乐园币|灵魂钱币|魂币)\s*\+?\s*((?:\d{1,3}(?:,\d{3})+|\d+))(?![\d.,])\s*点?/g,
+  text = text.replace(card[0], () => ('<世界结算>' + canonical + '</世界结算>').replace(/(获得货币\s*\**\s*[:：]\s*\**\s*)(乐园币|灵魂钱币|魂币)\s*\+?\s*((?:\d{1,3}(?:,\d{3})+|\d+))(?![\d.,])\s*点?/g,
     (_, prefix, unit, n) => prefix + n + ' ' + unit));
-  const panel = card[1].replace(/\*/g, '');
+  const panel = canonical.replace(/\*/g, '');
   const none = noSettlementRewards(panel);
   const final = panel.split('【最终清算】').at(-1)!;
   const zero = new Set(Array.from(final.matchAll(zeroField), m => m[1] === '魂币' ? '灵魂钱币' : m[1]));

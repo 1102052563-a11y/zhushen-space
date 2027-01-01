@@ -5,6 +5,9 @@ import { useState, useRef, useEffect, memo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayer, type PlayerAttrs, type PlayerProfile } from '../store/playerStore';
 import { useGame } from '../store/gameStore';
+import { useMisc } from '../store/miscStore';
+import { realmProfile } from '../systems/realmIdentity';
+import { RealmTerms } from './RealmTerms';
 import { useSkillTree } from '../store/skillTreeStore';
 import { useGrowthTarget, openGrowthPanel } from '../systems/growthLinks';
 import { useTreeWallet } from './TreeGrowth';
@@ -149,6 +152,7 @@ export function IdentityDossier({ profile, setProfile, effAttrs }: {
       </summary>
       <div className="p-3 pt-0 space-y-1.5">
         <Row label="所属乐园"><EditText value={profile.homeParadise} onSave={(v) => setProfile({ homeParadise: v })} placeholder="（开局选定）" /></Row>
+        {profile.homeParadise && <RealmTerms home={profile.homeParadise} />}
         <Row label="身份"><EditText value={profile.identity} onSave={(v) => setProfile({ identity: v })} placeholder="（无）" /></Row>
         <Row label="称号"><EditText value={profile.title} onSave={(v) => setProfile({ title: v })} placeholder="（无）" /></Row>
         <Row label="当前职业"><EditText value={profile.profession} onSave={(v) => setProfile({ profession: v })} placeholder="填写当前职业" /></Row>
@@ -316,6 +320,7 @@ const ATTR_DEFS: { key: keyof PlayerAttrs; label: string }[] = [
 
 function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; powerBlocked?:boolean }) {
   const profile = usePlayer((s) => s.profile);
+  const worldName = useMisc(s => s.worldName);
   // 数值计算在内部读取 store。useTreeWallet 订阅进度，这里还需跟踪当前树定义与有效团队效果。
   const major = useSkillTree(s => s.trees[s.progress.B1?.activeTreeId ?? ''])?.profession;
   useTeam(s => s.established && !s.disbanded ? s.perks : undefined);
@@ -687,7 +692,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
         <div className="p-3">
           <div className="dossier-title mb-1.5"><DossierIcon name="location" />所处位置</div>
           <EditText
-            value={profile.location}
+            value={realmProfile(profile.homeParadise, worldName, profile.location).location}
             onSave={(v) => setProfile({ location: v })}
             placeholder="点击填写位置…"
             className="text-[13px] block w-full"

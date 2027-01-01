@@ -48,6 +48,21 @@ it('同一接收人整件上缴仅留原交易，不能放宽部分移交、其�
 
 const skills = [{ 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 效果: '封锁去路' }];
 const replace = (path: string, value: unknown) => ({ op: 'replace', path, value });
+
+it('只消除新势力重复回传的当前世界，不接收跨界和越权字段',()=>{
+  const data = {...snapshot,世界:{...snapshot.世界,名称:'原生世界-渡口'},势力:{},新增势力:[]};
+  const op = {op:'insert',path:'/新增势力/-',value:{名称:'北岸守军',_世界:data.世界.名称}};
+  expect(repairPatch([op],data).patch).toEqual([{...op,value:{名称:'北岸守军'}}]);
+  expect(op.value._世界).toBe('原生世界-渡口');
+  const existing = {...data,势力:{F1:{...op.value,背景:'已查明'}}};
+  const result=repairPatch([{...op,value:{...op.value,背景:'改写'}}],existing);
+  // 仅修正世界复述，仍交由 planFactions 按严格/宽松设置校验同名档案和其他字段。
+  expect(result.patch).toEqual([{...op,value:{名称:'北岸守军',背景:'改写'}}]);
+  expect(repairPatch([op],{...data,势力:undefined}).patch).toEqual([op]);
+  expect(existing.势力.F1.背景).toBe('已查明');
+  for(const row of [{...op,value:{...op.value,_世界:'其他世界'}},replace('/势力/F1/_世界',data.世界.名称),
+    {...op,path:'/新增NPC/-'}])expect(repairPatch([row],data).patch).toEqual([row]);
+});
 const worldTime = (value: string) => replace('/世界/时间', value);
 const date = (value: string) => replace('/杂项/轮回历', value);
 const tier = replace('/杂项/_世界阶位', '二阶');
@@ -57,14 +72,16 @@ const unchanged = (patch: unknown, data: Record<string, unknown> = snapshot) =>
 
 it('仅宽松建档忽略满值上限、清理未移除标记和数字消耗，原件、伤势和已有角色均不变', () => {
   const role = { 姓名: '邝有田', 身份: '列车员', HP: 240, EP: 110, _HP上限: 240, _EP上限: 110,
-    技能: [{ 名称: '报站', 消耗: 5 }], 天赋: { 记名: { 名称: '记名', 移除: false } } };
+    技能: [{ 名称: '报站', 消耗: 5 }], 天赋: { 记名: { 名称: '记名', 品级: '普通', 移除: false } } };
   const op = { ...npc, value: role };
   const raw = structuredClone(op);
   withRelaxedMvu(false, () => unchanged([op]));
   withRelaxedMvu(true, () => {
     const fixed = repairPatch([op], snapshot);
     expect(fixed.patch).toEqual([{ ...op, value: { 姓名: '邝有田', 身份: '列车员',
-      技能: [{ 名称: '报站', 消耗: '5' }], 天赋: { 记名: { 名称: '记名' } } } }]);
+      技能: [{ 名称: '报站', 消耗: '5' }], 天赋: { 记名: { 名称: '记名', 品级: 'D' } } } }]);
+    expect(fixed.notes.join()).toContain('基础 D 级');
+    unchanged([{ ...npc, value: { 姓名: '邝有田', 天赋: [{ 名称: '记名', 品级: '普通', 品质: 'A' }] } }]);
     expect(op).toEqual(raw);
     unchanged([{ ...op, path: '/在场NPC/C1' }]);
     for (const pair of [{ HP: 239, _HP上限: 240 }, { EP: 0, _EP上限: 0 }, { _HP上限: 240 },

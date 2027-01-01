@@ -4,6 +4,7 @@ import { anchorHash } from './turnFingerprint';
 import { narrativeCheckpoints, type NarrativeClaim, type NarrativeMeta } from './narrativeCheckpoint';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { attachImagesToLastUser } from './narrativeRequest';
+import { directRealm } from './realmDirection';
 import { NarrativeTimer } from './narrativeTiming';
 import { currentWorldRumors } from './worldEvolution';
 import { apiDebugLog } from './apiDebugLog';
@@ -71,6 +72,13 @@ export async function pluginNarrativeMessages(messages: PromptMessage[], opts: N
     throw Error('插件返回的正文消息格式有误，已停止发送。');
   }
   return result;
+}
+
+// 先补本园提示。MVU 用消息数组本身缓存本轮快照，行动前表和剧情边界也须紧邻玩家输入。
+export function prepareRealmMessages(messages: PromptMessage[], input: string,
+  mvu?: { separate: boolean; world?: string; recent: string }) {
+  const prompt = directRealm(messages, input);
+  return mvu ? insertMvuPrompt(prompt, input, mvu.separate, mvu.world, mvu.recent) : prompt;
 }
 
 /** 仅替换本次组装的内置主角核心。任何格式变化、裁剪或歧义都保留完整外观。 */
@@ -196,7 +204,8 @@ export function createNarrativePipeline<View extends { promptHistory: Recall['pr
       // 预设与历史只在首次组装时过插件。接口切换与中断重试复用同一份处理结果。
       const processed = await pluginNarrativeMessages(original, opts, signal);
       const recent = mvu ? (lastNarrativeRef.current ?? '').slice(-3500) + ' ' + Array.from(recall.npcIds ?? []).join(' ') : '';
-      const prepared = mvu ? insertMvuPrompt(processed, userText, !!routes?.update, sources.mvuWorld, recent) : processed;
+      const prepared = narrateOnly ? processed : prepareRealmMessages(processed, userText,
+        mvu ? { separate: !!routes?.update, world: sources.mvuWorld, recent } : undefined);
       const { story: rawStory, mvuUpdate, mvuWorld, mvuOriginal } = splitMvuRequest(prepared, userText, routes?.update, recent,
         plan.focus?.itemIndex === true && processed === original);
       if (signal.aborted || !currentPublication()) throw new DOMException('已取消', 'AbortError');

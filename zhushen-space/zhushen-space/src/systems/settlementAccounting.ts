@@ -113,6 +113,7 @@ export function netSettlement(text: string, tasks: ArchivedTask[], notes: string
 
 const pp = () => useSkillTree.getState().progress.B1?.aiBonusPP ?? 0;
 export type SettlementReceipt = { world: string; actual: string[]; notes: string[];
+  exchangeId?: string;
   plan?: SettlementPlan & { paidLines?: string[]; dueLines?: string[]; milestones?:string[]; seedExchange?:boolean;
     worldKeys?:boolean; attrPaid?:number; attrFromLevel?:number; attrDue?:number }; sourceJournal?: WorldSourceEntry[];
   source?: number; careNeeded?: boolean; recoveryUnconfirmed?: boolean; companionUnconfirmed?: boolean };
@@ -168,11 +169,11 @@ export function prepareSettlementAccount(text: string, history: ChatMessage[], b
   const originalPP = pp();
   const party=selectSettlingCompanions(settlementPool(),getSettlementWhitelist()).slice(0,MAX_SETTLE_COMPANIONS).map(c=>c.id);
   const card = (/<世界结算>([\s\S]+?)<\/世界结算>/.exec(text)?.[1] ?? '').replace(/\*/g, '');
-  return { commands, plan: payout?.plan, settlementChests: payout?.settlementChests, verify(snapshot: () => Snapshot) {
+  return { commands, plan: payout?.plan, settlementChests: payout?.settlementChests, verify(snapshot: () => Snapshot, turn?: number) {
     if (!payout) return;
     const extra = payout.supplement();
     if (extra) useSkillTree.getState().grantBonusPP('B1',extra);
-    payout.verify(snapshot());
+    payout.verify(snapshot(), turn);
   }, receipt(after: Snapshot, notice?: string): SettlementReceipt {
     const a = before.profile, b = after.profile;
     const actual: string[] = [];
@@ -223,7 +224,7 @@ export function prepareSettlementAccount(text: string, history: ChatMessage[], b
     actual.push(...companionRows.actual);
     notes.push(...companionRows.notes);
     return { world: before.worldName, actual, notes, source, careNeeded, recoveryUnconfirmed,
-      ...(payout && { plan:payout.plan, sourceJournal:payout.journal }),
+      ...(payout && { plan:payout.plan, sourceJournal:payout.journal, exchangeId:payout.exchangeId }),
       companionUnconfirmed:companionRows.unconfirmed };
   } };
 }

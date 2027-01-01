@@ -9,7 +9,10 @@ import { useItems } from '../store/itemStore';
 import { settleNpcEntry, settleNpcReply } from './npcSettlement';
 import { prepareMvuSettlement } from './mvu/narrative';
 import { buildMvuSnapshot } from './mvu/snapshot';
-import { currentSourceJournal, settleWorldSource, usesNewSourceRules } from './worldSource';
+import { currentSourceJournal, settleWorldSource, usesMainBudget, usesNewSourceRules } from './worldSource';
+import { buildSettlementPlan } from './settlementPlan';
+import { settlementRating } from './presetSettlement';
+import { settlementQuote } from './settlementQuote';
 import { activateWorldCard } from './worldEntry';
 import { captureTurnValues } from './turnChanges';
 import { TurnSettlement } from './turnSettlement';
@@ -68,8 +71,10 @@ function enterFresh(count: number) {
 }
 
 it.each([[0,12],[1,12],[2,20],[3,25],[4,30],[5,35],[7,45],[8,45],[12,45]])(
-  '新世界 %s 个必选环按独立验收给源，终局仅发一笔', (count,expected) => {
+  '在途旧档 %s 个必选环继续使用原曲线，终局仅发一笔', (count,expected) => {
     enterFresh(count);
+    useMisc.setState({mainBudgetAt:undefined});
+    expect(usesMainBudget()).toBe(false);
     for (let i = 1; i < count; i++) commit(i+1,[ring]);
     commit(count+2, count ? [ring,finish(1)] : [finish(1)]);
     expect(source()).toBe(expected);
@@ -81,6 +86,101 @@ it.each([[0,12],[1,12],[2,20],[3,25],[4,30],[5,35],[7,45],[8,45],[12,45]])(
     expect(journal.every(e=>e.amount >= 3)).toBe(true);
   });
 
+it.each([0,1,2,3,4,5,6,7,8,12])('新行程 %s 环完整主线合计 30%，原始环数不重复升档', count => {
+  enterFresh(count);
+  expect(usesMainBudget()).toBe(true);
+  for (let i=1;i<count;i++) {
+    commit(i+1,[ring]);
+    expect(source()).toBeLessThanOrEqual(18);
+  }
+  commit(count+2,count ? [ring,finish(1)] : [finish(1)]);
+  const journal=currentSourceJournal();
+  expect(source()).toBe(30);
+  expect(journal.filter(e=>e.kind==='终局')).toHaveLength(1);
+  expect(journal.at(-1)?.total).toBe(30);
+  expect(journal.at(-1)!.amount).toBeGreaterThanOrEqual(12);
+  expect(new Set(journal.map(e=>e.key)).size).toBe(journal.length);
+  const plan=buildSettlementPlan();
+  expect(plan).toMatchObject({complete:true,worldSource:30,mainStages:count||1,mainRatingUnits:4,
+    effectiveCount:4,baseGrade:'A',grade:'A+',amount:12000,attrPoints:12,skillPoints:5});
+  expect(plan.gradeReasons?.join('')).toContain('评级折算 4 项');
+});
+
+it.each([2,4,5,12])('同行程同楼验收 %s 环，支线和重大隐藏单独累计，主线未付契约不重复', count => {
+  enterFresh(count);
+  const main={...quest(1,count), reward:'1200乐园币', received:{乐园币:400}};
+  const tasks=[main,quest(2),{...quest(3),name:'重大隐藏·寻找幸存者'}];
+  useMisc.setState({tasks});
+  const before=captureTurnValues();
+  const settledAt=useMisc.getState().lastWorldSettleAt+10;
+  useMisc.setState({tasks:[],archivedTasks:tasks.map(t=>({...t,settledAt,status:'已完成',
+    rings:t.rings?.map(r=>({...r,status:'done' as const}))}))});
+  settleWorldSource(before,5,'','quest');
+  settleWorldSource(before,5,'','quest');
+  const journal=currentSourceJournal();
+  expect(journal.filter(e=>e.kind==='终局')).toHaveLength(1);
+  expect(journal.filter(e=>e.kind==='主线'||e.kind==='终局').reduce((n,e)=>n+Math.round(e.amount*10),0)).toBe(300);
+  expect(source()).toBe(53);
+  const plan=buildSettlementPlan();
+  expect(plan).toMatchObject({mainStages:count,mainStagesTotal:count,mainRatingUnits:4,
+    sideDone:1,hiddenDone:1,effectiveCount:6,worldSource:53,grade:'S',amount:26000});
+  expect(settlementRating(plan)).toContain('主线实际验收 '+count+'/'+count+' 环，评级折算 4 项');
+  expect(settlementQuote(plan,usePlayer.getState().profile).amounts.乐园币).toBe(26800);
+});
+
+it('同一行程多条主线共用一次额度，完成后再追加或重复回调均无第二份', () => {
+  enterFresh(2);
+  const open = [quest(1,2),{...quest(1,5),id:'T_8',name:'第二道闸门'}];
+  const closed=open.map(t=>({...t,status:'已完成',rings:t.rings!.map(r=>({...r,status:'done' as const}))}));
+  useMisc.setState({tasks:open});
+  let before=captureTurnValues();
+  useMisc.setState({tasks:[closed[0],open[1]]});
+  settleWorldSource(before,3,'','quest');
+  expect(currentSourceJournal().some(e=>e.kind==='终局')).toBe(false);
+  before=captureTurnValues();
+  useMisc.setState({tasks:closed});
+  settleWorldSource(before,4,'','quest');
+  expect(source()).toBe(30);
+  before=captureTurnValues();
+  useMisc.setState({tasks:[...closed,{...closed[1],id:'T_19', name:'重开闸门'}]});
+  settleWorldSource(before,5,'','quest');
+  expect(source()).toBe(30);
+  expect(currentSourceJournal().filter(e=>e.kind==='终局')).toHaveLength(1);
+});
+
+it.each([
+  ['失败', 'done', 1, 8], ['已完成', 'skipped', 1, 8], ['失败', 'done', -1, 30],
+] as const)('本次归档的失败或跳环主线不结清终局，同世界旧归档不挡结清 %s %s %s', (status,last,offset,total) => {
+  enterFresh(2);
+  const main = quest(1,2);
+  const other = {...main,id:'T_8',name:'第二道闸门',status,settledAt:useMisc.getState().lastWorldSettleAt+offset,
+    rings:main.rings!.map(r=>({...r,status:r.idx===1?'done' as const:last}))};
+  useMisc.setState({tasks:[main],archivedTasks:[other]});
+  const before=captureTurnValues();
+  useMisc.setState({tasks:[{...main,status:'已完成',rings:main.rings!.map(r=>({...r,status:'done' as const}))}]});
+  settleWorldSource(before,3,'','quest');
+  expect(source()).toBe(total);
+  expect(currentSourceJournal().some(e=>e.kind==='终局')).toBe(total===30);
+});
+
+it('新行程中途读档保留同一阶段预算，旧版本同名在途不切换', () => {
+  enterFresh(5);
+  commit(2,[ring]);
+  const state=useMisc.getState();
+  const saved=JSON.parse(JSON.stringify({lastWorldSettleAt:state.lastWorldSettleAt, sourceRulesAt:state.sourceRulesAt,
+    mainBudgetAt:state.mainBudgetAt,worldName}));
+  state.setTime({worldName:'轮回乐园'});
+  expect(useMisc.getState().mainBudgetAt).toBeUndefined();
+  useMisc.setState(saved);
+  expect(usesMainBudget()).toBe(true);
+  for(let i=3;i<6;i++) commit(i,[ring]);
+  commit(6,[ring,finish(1)]);
+  expect(source()).toBe(30);
+  useMisc.setState({mainBudgetAt:undefined});
+  expect(usesMainBudget()).toBe(false);
+  expect(usesNewSourceRules()).toBe(true);
+});
+
 it('新版逐环揭晓按阶段发放，交接与普通验收的总量一致', () => {
   enterFresh(1);
   commit(2,[ring,replace('/任务/T_1/下一环',{目标:'清点灯具'})]);
@@ -88,7 +188,7 @@ it('新版逐环揭晓按阶段发放，交接与普通验收的总量一致', (
   commit(3,[ring,replace('/任务/T_1/下一环',{目标:'提交清单'})]);
   expect(source()).toBe(10);
   commit(4,[ring,finish(1)]);
-  expect(source()).toBe(25);
+  expect(source()).toBe(30);
   expect(currentSourceJournal().map(e=>e.kind)).toEqual(['主线','主线','终局']);
 });
 
@@ -97,8 +197,8 @@ it('先验收单环再确认整条完成只补足终局余款', () => {
   commit(2,[ring]);
   expect(source()).toBe(5);
   commit(3,[finish(1)]);
-  expect(source()).toBe(12);
-  expect(currentSourceJournal().map(e=>e.amount)).toEqual([5,7]);
+  expect(source()).toBe(30);
+  expect(currentSourceJournal().map(e=>e.amount)).toEqual([5,25]);
 });
 
 it('逐环揭晓后延迟确认终局，只抵扣已预付末环一次', () => {
@@ -116,8 +216,8 @@ it('逐环揭晓后延迟确认终局，只抵扣已预付末环一次', () => {
     rings:task.rings!.map(r=>({...r,status:'done'}))}]});
   settleWorldSource(before,5,'','quest');
   settleWorldSource(before,5,'','quest');
-  expect(source()).toBe(25);
-  expect(currentSourceJournal().map(e=>e.amount)).toEqual([5,5,5,10]);
+  expect(source()).toBe(30);
+  expect(currentSourceJournal().map(e=>e.amount)).toEqual([5,5,5,15]);
 });
 
 it.each(['严格','宽松','原生'])('%s 新入场只在验收时给支线和重大隐藏的世界之源', mode => {
@@ -177,11 +277,11 @@ it('新世界贪婪环未接取不加分，接受并验收高难环才单记20%'
   task.rings![3].goal='高难贪婪·解锁海底的暗门';
   useMisc.setState({tasks:[task]});
   for(let i=2;i<=4;i++)commit(i,[ring]);
-  expect(source()).toBe(25);
+  expect(source()).toBe(30);
   commit(5,[replace('/任务/T_1/接取可选环',true)]);
-  expect(source()).toBe(25);
+  expect(source()).toBe(30);
   commit(6,[ring,finish(1)]);
-  expect(source()).toBe(45);
+  expect(source()).toBe(50);
   expect(currentSourceJournal().at(-1)).toMatchObject({kind:'贪婪',amount:20, distinction:'高难贪婪'});
   expect(currentSourceJournal().filter(e=>e.kind==='终局')).toHaveLength(1);
 });

@@ -43,7 +43,9 @@ export function settlementRating(plan: SettlementPlan & {seedExchange?:boolean;w
   const mandatory = rated.filter(r => !r.optional);
   const lines = [
     '【本世界综合评级与结算依据】',
-    '有效完成 ' + plan.effectiveCount + ' 项。独立主线 ' + plan.mainStages + '/' + plan.mainStagesTotal +
+    '有效完成 ' + plan.effectiveCount + ' 项。' + (plan.mainRatingUnits == null ? '独立主线 ' : '主线实际验收 ') +
+      plan.mainStages + '/' + plan.mainStagesTotal +
+      (plan.mainRatingUnits == null ? '' : ' 环，评级折算 ' + plan.mainRatingUnits + ' 项') +
       '，支线 ' + plan.sideDone + '，隐藏 ' + plan.hiddenDone + '，贪婪 ' + plan.greedDone + '。失败 ' + plan.failed + ' 项。',
     ...(plan.gradeReasons ?? []),
     '已达成 ' + rated.length + ' 环，其中必选 ' + mandatory.length + ' 环、贪婪 ' + (rated.length - mandatory.length) +

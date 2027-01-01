@@ -13,6 +13,7 @@ import type { Economy } from '../systems/economy';   // 经济：算法在 syste
 // 世界归属（worldScope 铁则）：乐园/枢纽判定 + 同世界比对。
 // 无循环依赖：worldScope 只 import npc/faction/worldRecord 三个 store，它们都不 import miscStore（已核）。
 import { isHomeWorld, sameWorld } from '../systems/worldScope';
+import { advanceShopWindow } from '../systems/shopWindow';
 
 /* ════════════════════════════════════════════
    杂项演化（misc evolution）
@@ -358,6 +359,7 @@ interface MiscState {
   frozenTasks: MiscTask[];
   lastWorldSettleAt: number;       // 上次「世界结算/进入新任务世界」的时间戳；只结算 settledAt 晚于它的任务=本世界的，杜绝把之前世界重复结算
   unboundWill?: {visit:string;state:import('../systems/worldWill').Will};
+  mainBudgetAt?: number;           // 本次新入场的必选主线共享一份预算，缺失时沿用在途规则
   sourceRulesAt?: number;          // 仅新版正式入场时与结算边界一起生成，旧档未写时沿用原获取规则
   worldEvents: WorldEvent[];
   rumors: Rumor[];        // 📢 传闻流变（真相/流传/偏差三分·world 作用域·见 systems/rumor.ts）
@@ -741,14 +743,15 @@ export const useMisc = create<MiscState>()(
         const changedToNew = (explicitEntry && patch.worldName != null && !hub(patch.worldName)) || (newIsWorld && oldIsHubOrEmpty);
         const returnedHome = !oldIsHubOrEmpty && patch.worldName != null && hub(patch.worldName);
         const boundary = changedToNew ? Date.now() : undefined;
+        advanceShopWindow(s, patch, changedToNew || returnedHome);
         return {
           paradiseTime: patch.paradiseTime ?? s.paradiseTime,
           worldTime: patch.worldTime ?? s.worldTime,
           worldName: patch.worldName ?? s.worldName,
           ...(changedToNew || returnedHome ? { weatherFxKey: '', weatherFxCss: '' } : {}),
           // 切到新任务世界：清空旧世界难度戳（由 App 的 enteredNewWorld 钩子按进入时主角阶位重新锁定）+ 清空旧世界契约者人口（进新世界由杂项演化按世界观重设）
-          ...(boundary !== undefined ? { lastWorldSettleAt: boundary, sourceRulesAt: boundary }
-            : returnedHome || patch.worldName === '' ? { sourceRulesAt: undefined } : {}),
+          ...(boundary !== undefined ? { lastWorldSettleAt: boundary, sourceRulesAt: boundary, mainBudgetAt: boundary }
+            : returnedHome || patch.worldName === '' ? { sourceRulesAt: undefined, mainBudgetAt: undefined } : {}),
           // 回归时旧世界钱包即失效，不等下一次入场，也不把当地货币换成乐园币。
           ...(changedToNew || returnedHome ? { worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0 } : {}),
         };
@@ -762,7 +765,7 @@ export const useMisc = create<MiscState>()(
       setLocalCurrencyName: (name) => set({ localCurrencyName: (name ?? '').trim().slice(0, 16) }),
       adjustLocalCurrency: (delta) => set((s) => ({ localCurrency: Math.max(0, s.localCurrency + (Number(delta) || 0)) })),
       setLocalCurrency: (n) => set({ localCurrency: Math.max(0, Number(n) || 0) }),
-      clearMisc: () => set({ unboundWill:undefined, nativeMvuFields: undefined, mvuRepaired: undefined, sourceRulesAt: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
+      clearMisc: () => set({ unboundWill:undefined, nativeMvuFields: undefined, mvuRepaired: undefined, sourceRulesAt: undefined, mainBudgetAt: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
 
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       setPresetEntries: (entries, name, version) =>
@@ -797,6 +800,7 @@ export const useMisc = create<MiscState>()(
         ...current,
         unboundWill: undefined,
         sourceRulesAt: undefined,
+        mainBudgetAt: undefined,
         ...migrateMiscState(persisted),
         settings: {
           ...DEFAULT_SETTINGS,

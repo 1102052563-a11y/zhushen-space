@@ -16,6 +16,7 @@ import type { VerifiedPatch } from './protocol';
 import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
 import { isHomeWorld, playerMaxHp, playerMaxEp } from '../playerVitals';
+import { realmProfile } from '../realmIdentity';
 
 type Data = Record<string, unknown>;
 const reserved = new Set(['constructor', 'prototype', ...DEFAULT_VARIABLES.map(v => v.key)]);
@@ -46,6 +47,7 @@ function gameView(input: string) {
   const { profile } = usePlayer.getState();
   const { currency } = useItems.getState();
   const world = useMisc.getState();
+  const scene = realmProfile(profile.homeParadise, world.worldName, profile.location);
   const variables = useVariables.getState().variables;
   const counts = new Map<string, number>();
   for (const { key } of variables) counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -62,7 +64,7 @@ function gameView(input: string) {
       外观: visible(profile.appearance), 状态: visible(profile.status || '一切正常'),
     },
     世界: {
-      名称: visible(world.worldName), 时间: visible(world.worldTime), 天气: visible(world.weather), 地点: visible(profile.location),
+      名称: visible(world.worldName ? scene.worldName : ''), 时间: visible(world.worldTime), 天气: visible(world.weather), 地点: visible(scene.location),
       当地货币名: visible(world.localCurrencyName), 当地货币: world.localCurrency,
     },
     ...inventory.data,

@@ -1,5 +1,7 @@
 import type { WorldBook, WorldBookEntry } from '../store/settingsStore';
 import type { WorldDetail } from './worldDetail';
+import { realmIdentity } from './realmIdentity';
+import { missionApproach } from './paradiseMission';
 import { selectionScene } from './worldSelectionScene';
 import { cosmosWorldContext } from './cosmosConsequences';
 import { isLeisureBook, selectionRuleText, TIER_CNS } from './worldLib';
@@ -104,7 +106,8 @@ export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[
     : `${tier}阶（任务 LV.${number * 10 + 1}–${number * 10 + 10}）`;
   const mode = ctx.leisure
     ? '休闲世界。仅主角一名契约者，没有其他契约者。'
-    : '任务世界。天启乐园人数最多，轮回乐园最少，圣域、死亡、守望、圣光乐园人数居中。';
+    : '任务世界。天启乐园人数最多，轮回乐园最少，圣域、死亡、守望、圣光乐园人数居中。曙光可秘密介入，勿强行凑齐七方。';
+  const home = realmIdentity(ctx.home);
   // 正文会宽松匹配「世界名·地点」，点名时绝不拿同系列另一部的资料来补。
   const byName = new Map(details.map(d => [d.name, d]));
   const per = Math.min(5000, Math.floor(20000 / names.length));
@@ -124,10 +127,14 @@ export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[
   });
   const corrections = repair ? names.flatMap(n => reasons?.has(n) ? [[n, reasons.get(n)]] : []) : [];
   const user = [
-    `【目标阶位】${rank}\n【主角所属乐园】${ctx.home}，主角计入该乐园。\n【模式】${mode}`,
+    `【目标阶位】${rank}\n【主角所属乐园】${home.name}，主角计入该乐园。\n【模式】${mode}`,
     rules && '【世界书参考】\n' + rules,
     draws.length && '【本批安排】按世界名、类型、生态、风貌、行动方向排列。type 照录。结合当地人物与资源，把方向落实到主线或支线的可验证目标，让生态影响风险或选择。不得套用别卡、另发任务、改写固定现场或授予特殊职衔。'
       + (ctx.leisure ? '只安排当地人的日常活动。' : '对本地人只写可见的本土因果。低阶仅接触外围线索。') + '\n' + JSON.stringify(draws),
+    !ctx.leisure && '【' + home.name + '·委托方向】' + home.mission +
+      missionApproach(home.name) + '以上做法应服务本批行动方向和固定现场，按本地已有的人物和资源转化，不引入其他世界的专有设定。' +
+      '以现场已有利益冲突设计不同做法，主线给出可验证目标与交接凭证，公开风险和时限。常规失败代价参考' +
+      home.penalty + '，已有契约和明确豁免优先。同批别重复目标，也不要把本园设施搬到任务世界。',
     fixedEntries.size && '标有【固定现场】的世界已预写切入点。按这一现场填写区域、身份、任务与期限，勿另设开场。entryPoint 照录切入参考，系统以原文为准。现场中的支线是本次游戏设定，不宣称属于原著正史。',
     !ctx.leisure && cosmosWorldContext(names),
     matched.length && `【同名档案】覆盖 ${matched.length}/${names.length} 个世界，其余也须生成。\n` + matched.join('\n\n'),
@@ -137,7 +144,8 @@ export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[
     corrections.length && '【上次未通过的原因】' + JSON.stringify(corrections) + '。按目标阶位重新校准现场和任务，不能只修改阶位标签。',
     `【指定世界清单】\n${JSON.stringify(names)}\n仅输出 ${names.length} 个对象组成的 JSON 数组。逐字核对 name、顺序和数量，逐卡填完全部字段。`,
   ].filter(Boolean).join('\n\n');
-  const messages = [{ role: 'system', content: WORLD_GEN_PROMPT }, { role: 'user', content: user }];
+  const system = WORLD_GEN_PROMPT.replace('「轮回乐园」的任务世界生成器', '主角所属乐园的任务世界生成器');
+  const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
   return { messages, fixedEntries };
 }
 

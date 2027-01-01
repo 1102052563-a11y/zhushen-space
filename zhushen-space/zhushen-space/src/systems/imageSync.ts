@@ -30,6 +30,27 @@ import { editImages, registerImageFlush, suspendImageWrites } from '../platform/
 // 已安装的桌面端按固定前缀筛选随档图片（storage/images.rs 的 snapshot）。
 // 旧地图已停用，领地仅认这一个完整键，不读取其他地图条目。
 const TERRITORY_PANORAMA = 'map:territory:panorama';
+// 已安装客户端只接受 item: 前缀。以凭证编号独立存图，避免物品卖出后原编号被占用而串图。
+const buybackKey = (id: string) => 'item:buyback:' + id;
+
+// 随身与封箱物品共享唯一编号，移动时沿用同一张图。赎回凭证可能来自拆卖，需另行保存。
+function inventoryItems() {
+  const { items, personalVault = [] } = useItems.getState();
+  return [...items, ...personalVault];
+}
+function bindStoredImages(read: (key: string) => string | undefined) {
+  const { personalVault = [], shopBuybacks: receipts = [] } = useItems.getState();
+  const vault = personalVault.map(item => {
+    const image = read('item:' + item.id);
+    return image && image !== item.image ? { ...item, image } : item;
+  });
+  if (vault.some((item, i) => item !== personalVault[i])) useItems.setState({ personalVault: vault });
+  const restored = receipts.map(entry => {
+    const image = read(buybackKey(entry.id));
+    return image && image !== entry.item.image ? { ...entry, item: { ...entry.item, image } } : entry;
+  });
+  if (restored.some((row, i) => row !== receipts[i])) useItems.setState({ shopBuybacks: restored });
+}
 
 /** 扫描当前所有 store 的图片字段 → key→dataURL */
 function collect(): Map<string, string> {
@@ -42,7 +63,8 @@ function collect(): Map<string, string> {
     if (r.avatar) m.set('npc:' + r.id, portableResourceUrl(r.avatar));
     for (const it of r.items ?? []) if ((it as any).image) m.set('npcitem:' + r.id + ':' + it.id, (it as any).image);
   }
-  for (const it of useItems.getState().items) if (it.image) m.set('item:' + it.id, it.image);
+  for (const it of inventoryItems()) if (it.image) m.set('item:' + it.id, it.image);
+  for (const row of useItems.getState().shopBuybacks ?? []) if (row.item.image) m.set(buybackKey(row.id), row.item.image);
   // 👗 穿搭参考图（内存缓存镜像，见 systems/outfitImages）：并进快照 → 新游戏后再读旧档/跨设备导入衣柜图不丢
   for (const [k, v] of allOutfitImgs()) if (v) m.set(k, v);
   // 🔗 调教场景图（内存缓存镜像，见 systems/trainImages）：并进快照 → 随存档携带
@@ -158,6 +180,7 @@ export async function hydrateImages(): Promise<void> {
     }
   }
   // 玩家物品
+  bindStoredImages(key => all[key]);
   const items = useItems.getState();
   for (const [k, v] of Object.entries(all)) {
     if (k.startsWith('item:')) { const id = k.slice(5); if (items.items.some((it) => it.id === id)) try { items.updateItem(id, { image: v }); } catch { /* */ } }
@@ -182,7 +205,8 @@ function characterImageKeys() {
     s.add('npc:' + r.id);
     for (const it of r.items ?? []) if ((it as any)?.id) s.add('npcitem:' + r.id + ':' + (it as any).id);
   }
-  for (const it of useItems.getState().items) if (it?.id) s.add('item:' + it.id);
+  for (const it of inventoryItems()) if (it?.id) s.add('item:' + it.id);
+  for (const row of useItems.getState().shopBuybacks ?? []) s.add(buybackKey(row.id));
   return s;
 }
 
@@ -220,7 +244,10 @@ export function captureTurnImages(changes: Changes, replaced: boolean) {
           ...(npc.items && { items: bind(npc.items, 'npcitem:' + id + ':') }) }];
       })) });
     }
-    if ('drpg-items' in changes && images.size) useItems.setState({ items: bind(useItems.getState().items, 'item:') });
+    if ('drpg-items' in changes && images.size) {
+      useItems.setState({ items: bind(useItems.getState().items, 'item:') });
+      bindStoredImages(key => images.get(key));
+    }
     for (const key of before) if (!after.has(key)) last.delete(key);
   };
 }
@@ -279,7 +306,7 @@ export async function clearSnapshotDomainImages(): Promise<void> {
     根因：dead/合并掉的 NPC、消耗掉的物品，其头像/图在 syncNow 的跨会话追踪里漏删，长档(上千回合)累积成 GB 级占用。
     ⚠防呆：当前既无 NPC 也无物品（store 未加载完 / 新档重置中）→ 直接跳过，绝不在"看起来空"时清库。 */
 export async function pruneOrphanImages(): Promise<{ removed: number; freed: number; kept: number }> {
-  const npcs = useNpc.getState().npcs, items = useItems.getState().items;
+  const npcs = useNpc.getState().npcs, items = inventoryItems();
   if (Object.keys(npcs).length === 0 && items.length === 0) return { removed: 0, freed: 0, kept: 0 };   // 未就绪 → 别误删（宁可不清）
   return imageDb.pruneImagesExcept(liveEntityImageKeys());
 }

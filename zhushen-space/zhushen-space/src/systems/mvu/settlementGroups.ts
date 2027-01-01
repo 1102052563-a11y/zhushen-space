@@ -257,6 +257,9 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
   // 同一条目的关联写入、数组索引与同一路径上的多次增减必须一起保留。
   const linkedCast = new Set<string>();
   const profileInserts = new Set<string>(), coupled = new Set<string>();
+  // 明确不适用的档案整栏仍要拒绝。只有该人物其余操作仅涉及叙事时，
+  // 才单独报告这一条，保留原始下标；多次写入、身份或物品变化仍按人物关联。
+  const unsupported = new Map<string, number>();
   for (const [i, row] of ops.entries()) {
     if (ids[i] !== 400 && ids[i] !== 410) continue;
     const op = field(row, 'op');
@@ -265,6 +268,15 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     // 新建、转移、身份变更、阶位与战斗数值等仍按同一人物整组校验。
     if (ids[i] === 400) {
       const profile = profileColumn.test(paths[i]);
+      const actor = field(snapshot.data.在场NPC, who);
+      if (op === 'replace' && paths[i] === '/NPC/' + who + '/私密档案' &&
+          field(actor, '在场') === true && field(actor, '私密档案') === undefined &&
+          (field(actor, '性别') === '男' || field(actor, '形态') === '兽形' || field(actor, '形态') === '非人形')) {
+        unsupported.set(who, unsupported.has(who) ? -1 : i);
+      } else if (op === 'move' || op === 'remove' ||
+          (!narrativeColumn.test(paths[i]) && !(op === 'replace' && paths[i] === '/NPC/' + who + '/状态'))) {
+        unsupported.set(who, -1);
+      }
       if (op === 'move' || (!profile && !narrativeColumn.test(paths[i]))) coupled.add(who);
       else if (profile && (op === 'insert' || op === 'add') &&
         field(field(snapshot.data.在场NPC, who), '在场') === true) profileInserts.add(who);
@@ -293,7 +305,8 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     else if (id === 400 || id === 410) {
       const who = personKey(row, i, bindings);
       key += ':' + who;
-      if (id === 400 && !entry && !coupled.has(who) && profileInserts.has(who) && profileColumn.test(p))
+      if (id === 400 && !entry && unsupported.get(who) === i) key += ':私密档案';
+      else if (id === 400 && !entry && !coupled.has(who) && profileInserts.has(who) && profileColumn.test(p))
         key += ':' + p.split('/')[3];
       else if (!linkedCast.has(who) && !/^\/[^/]+\/[^/]+\/(?:物品|天赋|技能|装备|阶位|生物强度|基础属性上限)(?:\/|$)/.test(p))
         key += ':' + p.split('/').slice(3).join('/');

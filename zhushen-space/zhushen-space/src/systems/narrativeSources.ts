@@ -5,6 +5,9 @@ import { useCombat } from '../store/combatStore';
 import { useMp } from '../store/multiplayerStore';
 import { usePlayer } from '../store/playerStore';
 import { focusWorldEntries, promptFocus } from './promptFocus';
+import { useMisc } from '../store/miscStore';
+import { narrativeRealm, realmBookEntries, realmPreset } from './realmNarrative';
+import { requestsSettlement } from './settlementIntent';
 import { selectWorldEntries } from './leanWorldBook';
 import { retrieveNovel } from './novelVec';
 import { classifyScene, NarrativeBudget } from './promptBudget';
@@ -41,7 +44,9 @@ export async function loadNarrativeSources(userText: string, rows: readonly Hist
   textWorldBooks: WorldBook[], signal: AbortSignal, mvu?: { separate: boolean }) {
   checkNarrativeSignal(signal);
   const { matchCtx, lastAssistant } = scanRecentInput(rows, limit, userText);
-  const homeBare = (usePlayer.getState().profile.homeParadise || '').trim().replace(/乐园$/, '');   // 归一裸乐园名（"天启乐园"→"天启"）
+  const { homeParadise, location } = usePlayer.getState().profile;
+  const homeBare = (homeParadise || '').trim().replace(/乐园$/, '');   // 归一裸乐园名（"天启乐园"→"天启"）
+  const realm = narrativeRealm(homeParadise, useMisc.getState().worldName, location, requestsSettlement(userText));
   // 🎯 activeWhen 条件门（P1·借鉴 ST-PT @@if 思想）：条目可选「激活条件」（<if cond> 语法：var:/seed:/random:），
   //   不满足=本回合视同禁用。vars 惰性采集（全库无条件条目=零开销）；seed: 原子口径=关键词命中同款 matchCtx（输入+近10楼）。
   let vars: Record<string, string> | undefined;
@@ -57,8 +62,11 @@ export async function loadNarrativeSources(userText: string, rows: readonly Hist
   const split = mvu && splitMvuBooks(textWorldBooks, hits, mvu.separate);
   const wbHits = split?.story ?? hits;
   // 深度注入条目也要交给变量接口。重 Roll 使用最初命中的同一组资料。
-  const mvuWorld = split?.update.slice().sort((a, b) => (a.order ?? 100) - (b.order ?? 100)).map(bookRow).join('\n\n');
-  const wbKeywordText = assembleBook(wbHits);
+  const mvuWorld = split && realmBookEntries(textWorldBooks, split.update, realm).slice()
+    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100)).map(bookRow).join('\n\n');
+  // 保留原命中对象给预算查找归属与指纹。仅将本回合的副本送给模型。
+  const storyEntries = realmBookEntries(textWorldBooks, wbHits, realm);
+  const wbKeywordText = assembleBook(storyEntries);
   let novelVecText = '';
   try {
     const hits = await retrieveNovel(`${userText}\n${lastAssistant}`, signal);
@@ -67,7 +75,7 @@ export async function loadNarrativeSources(userText: string, rows: readonly Hist
   } catch (e) { console.warn('[NovelVec] 检索失败', e); }
   checkNarrativeSignal(signal);
   const worldInfoText = [wbKeywordText, novelVecText].filter(Boolean).join('\n\n');
-  return { matchCtx, lastAssistant, homeBare, textWorldBooks, wbHits, wbKeywordText, novelVecText, worldInfoText, mvuWorld };
+  return { matchCtx, lastAssistant, homeBare, textWorldBooks, wbHits, wbKeywordText, novelVecText, worldInfoText, mvuWorld, realm, storyEntries };
 }
 
 interface PlanRequest {
@@ -100,14 +108,18 @@ export function planNarrative(request: PlanRequest) {
   const selected = budget?.active
     ? selectWorldEntries(textWorldBooks, wbHits, budget.scene, userText, budget.bookLimit, homeBare)
     : wbHits;
-  const wbEntries = focus ? focusWorldEntries(textWorldBooks, selected, focus) : selected;
+  const focused = focus ? focusWorldEntries(textWorldBooks, selected, focus) : selected;
+  const { realm, storyEntries } = request.sources;
+  let wbEntries = storyEntries;
   if (budget && (budget.active || focus)) {
-    budget.noteBook(wbHits.length, wbEntries.length,
-      wbHits.reduce((sum, e) => sum + bookRow(e).length, 0), wbEntries.map(bookRow));
-    if (wbEntries.length !== wbHits.length || wbEntries.some((e, i) => e !== wbHits[i])) {
+    // 先按原条目匹配预算和场景，再替换正文副本的乐园称谓。变量侧沿用原触发结果。
+    if (focused.length !== wbHits.length || focused.some((e, i) => e !== wbHits[i])) {
+      wbEntries = realmBookEntries(textWorldBooks, focused, realm);
       wbKeywordText = assembleBook(wbEntries);
       worldInfoText = [wbKeywordText, novelVecText].filter(Boolean).join('\n\n');
     }
+    budget.noteBook(wbHits.length, wbEntries.length,
+      wbHits.reduce((sum, e) => sum + bookRow(e).length, 0), wbEntries.map(bookRow));
   }
   const wbDepthInjections = wbEntries
     .filter((e) => e.position === 4)
@@ -117,7 +129,7 @@ export function planNarrative(request: PlanRequest) {
       depth: typeof e.depth === 'number' ? e.depth : 4,
     }));
   const compact = !narrateOnly && settings.compactNarrative === true;
-  const blocks = buildPresetMessages(presetForPace(preset, compact), worldInfoText, userText, budget);
+  const blocks = buildPresetMessages(realmPreset(presetForPace(preset, compact), realm), worldInfoText, userText, budget);
   return { blocks, compact, budget, focus, wbDepthInjections, wbEntries, matchCtx,
     worldInfoText, wbKeywordText, novelVecText, wbHits, textWorldBooks };
 }

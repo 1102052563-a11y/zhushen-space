@@ -81,7 +81,7 @@ export const creditedTask = (t:MiscTask) => acceptedTask(t) &&
 
 // 主线按独立目标验收。没有流水的旧档仍接受原 done 状态。同轮批量关闭的计划环
 // 如无各自的验收总结，只计一次，不能靠复制目标、修改序号或整体关单获得多个名额。
-export function countStages(mains: MiscTask[], complete:(t:MiscTask)=>boolean, journal:readonly WorldSourceEntry[]) {
+export function countStages(mains: MiscTask[], complete:(t:MiscTask)=>boolean, journal:readonly WorldSourceEntry[], shared = false) {
   const log = new Map<string,Map<number,WorldSourceEntry>>();
   for (const e of journal) {
     if (!e.taskId || !e.ring || !Number.isSafeInteger(e.ring) || e.ring < 1 || e.ring > 12 ||
@@ -94,6 +94,8 @@ export function countStages(mains: MiscTask[], complete:(t:MiscTask)=>boolean, j
   }
   const goals = new Set<string>();
   const accepted = new Set<string>();
+  // 固定主线权重后，面板可直接显示实际验收环数。同楼验收多环也无需压成一环。
+  const requiredKeys = new Set<string>(), doneKeys = new Set<string>();
   const receipts = new Set<string>();
   const greedy = new Set<string>();
   const claimed = new Set<string>();
@@ -102,7 +104,11 @@ export function countStages(mains: MiscTask[], complete:(t:MiscTask)=>boolean, j
     const key = t.id + ':' + ring.idx, goal = goalKey(ring.goal);
     if (!goal || /^(?:待定|待揭晓|待公开|待解锁|待剧情展开后规划)$/.test(goal) || claimed.has(key)) return;
     claimed.add(key);
-    if (!ring.optional) goals.add(goal);
+    if (!ring.optional) {
+      goals.add(goal);
+      requiredKeys.add(key);
+      if (cleared) doneKeys.add(key);
+    }
     if (!cleared || accepted.has(goal) || greedy.has(goal)) return;
     const turn = log.get(t.id)?.get(ring.idx)?.turn;
     if (turn != null) {
@@ -130,13 +136,23 @@ export function countStages(mains: MiscTask[], complete:(t:MiscTask)=>boolean, j
       }
       const key = compact(t.name) || t.id;
       goals.add(key);
-      if (complete(t)) accepted.add(key);
+      requiredKeys.add(key);
+      if (complete(t)) { accepted.add(key); doneKeys.add(key); }
       continue;
     }
     const single = !t.mvuChain && complete(t) && rings.filter(r => !r.optional).length === 1;
     for (const r of rings) count(t,r,r.status === 'done' || (single && !r.optional && r.status === 'active'));
   }
-  return { mainStages:accepted.size, mainStagesTotal:goals.size, greedDone:greedy.size };
+  return { mainStages:shared ? doneKeys.size : accepted.size,
+    mainStagesTotal:shared ? requiredKeys.size : goals.size, greedDone:greedy.size };
+}
+
+// 环数仍用于展示和核验，按同一条主线拆分多少个目标都不能重复升档。
+// 未全验收的进度只作预览，跳过的目标不能凑齐完整主线的四项权重。
+export function mainRatingUnits(stages: ReturnType<typeof countStages>, complete: boolean) {
+  if (complete && stages.mainStages > 0 && stages.mainStages === stages.mainStagesTotal) return 4;
+  if (!stages.mainStages || !stages.mainStagesTotal) return 0;
+  return Math.min(3, Math.floor(4 * stages.mainStages / stages.mainStagesTotal));
 }
 
 interface RatingFacts {

@@ -14,7 +14,8 @@ const payment = /支付|付[款清了钱费给]|付(?:我|你|他|她)[一二三
 const continues = /^(?:好[的吧啊]?|行|可以|同意|接受|继续|确认|答应|点头|照办|就这样|都要)[。！!，,\s]*$|再来一|就(?:要|选|按|照|给我)?[这那]|按[他她你]说的|照价|一手交钱|钱货两清/;
 
 // 固定时间、状态等标题不是买卖证据。同一段里的付款和工资等提示仍要逐一识别，不能整行跳过。
-const relevant = (text: string) => commerce.test(text) || transfer.test(text) || payment.test(text);
+const relevant = (text: string) => commerce.test(text) || transfer.test(text) || payment.test(text) ||
+  /递到[^，。\n]{0,12}(?:面前|眼前|跟前)/u.test(text);
 
 export function needsTradeGuide(input: string, story: string, recent: string): boolean {
   // “就按这个来”可能在承接上一轮报价，普通行动无需附带早先的交易示例。

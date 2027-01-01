@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useMisc, type MiscTask } from '../store/miscStore';
 import { useSettings } from '../store/settingsStore';
+import { usePlayer } from '../store/playerStore';
 import * as api from './apiChat';
 import { createManualQuest } from './manualQuest';
 import { StateTransactionError } from './stateTransaction';
@@ -8,6 +9,7 @@ import { isStateTransactionActive } from './stateTransactionCore';
 
 const misc = useMisc.getState();
 const settings = useSettings.getState();
+const player = usePlayer.getState();
 const endpoint = { ...settings.api, baseUrl: 'https://local.test', apiKey: 'mock', modelId: 'test' };
 const base: MiscTask = {
   id: 'T_1', name: '旧主线', status: '进行中', kind: '主线', addedAt: 11,
@@ -32,6 +34,7 @@ afterEach(() => {
   vi.useRealTimers();
   useSettings.setState(settings, true);
   useMisc.setState(misc, true);
+  usePlayer.setState(player, true);
   localStorage.clear();
 });
 
@@ -61,6 +64,17 @@ it('只替换本世界边界后的在场主线，保留支线和历史任务，�
   expect(frozenTasks.map(t => t.id)).toEqual(['T_7']);
 });
 
+it('手动重拟时采用本园行动和失败条款，保留已经明示的条件', async () => {
+  usePlayer.getState().setProfile({ homeParadise: '天启乐园', identity: '契约者' });
+  const { generate, ask } = fixture();
+  expect((await generate('查货')).ok).toBe(true);
+  expect(ask.mock.calls[0][1][0].content).toContain('途中损耗');
+  expect(useMisc.getState().tasks.at(-1)?.penalty).toBe('强制无偿采矿');
+  ask.mockResolvedValueOnce(response(block(set({ '0': 'T_9', '4': '返还预付款' }))));
+  expect((await generate('清点货物')).ok).toBe(true);
+  expect(useMisc.getState().tasks.at(-1)?.penalty).toBe('返还预付款');
+});
+
 it.each([
   ['借用支线编号', block(set({ '0': 'T_2' }))],
   ['任务只有名字', block(set({ rings: [] }))],
@@ -77,10 +91,11 @@ it.each([
   expect(useMisc.getState()).toBe(before);
 });
 
-it.each(['停止或重算', '同名世界重新进入', '编辑旧主线'])('%s 后丢弃旧生成结果', async scenario => {
+it.each(['停止或重算', '同名世界重新进入', '编辑旧主线', '所属乐园变化'])('%s 后丢弃旧生成结果', async scenario => {
   const { generate, current } = fixture();
   const pending = generate('调查');
   if (scenario === '停止或重算') current.mockReturnValue(false);
+  if (scenario === '所属乐园变化') usePlayer.getState().setProfile({ homeParadise: '天启乐园' });
   if (scenario === '同名世界重新进入') useMisc.setState({ lastWorldSettleAt: 20 });
   if (scenario === '编辑旧主线') misc.editTask('T_1', { name: '手动改名' });
   const expected = useMisc.getState();

@@ -43,6 +43,7 @@ describe('整轮恢复', () => {
   it('只清除首次写入的进度，不接受元数据中的任意键，也兼容没有标记的旧档', () => {
     const { stores } = fixture();
     expect(readTurnPoint(stores)?.missing.has('drpg-faction')).toBe(true);
+    expect(readTurnPoint(stores)?.missing.has('drpg-worldrecord')).toBe(true);
     const raw = JSON.parse(stores[TURN_POINT_KEY]);
     raw.missing = ['drpg-settings', 'drpg-npc', 'drpg-faction'];
     stores[TURN_POINT_KEY] = JSON.stringify(raw);

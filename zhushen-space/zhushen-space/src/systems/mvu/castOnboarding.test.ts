@@ -152,6 +152,24 @@ it('新人物与宠物的同名类别、数量与技能等级按字段纠正，�
   }
 });
 
+it('新人物的普通天赋按 D 建档，技能维持普通并独立拒绝未知品级', () => {
+  const result = prepareMvuSettlement(story + block([
+    { op: 'insert', path: '/新增NPC/-', value: { 姓名: '林川', 身份: '巡逻员',
+      技能: [{ 名称: '守闸', 类型: '被动', 品级: '普通', 等级: 'Lv.2', 效果: '识别倒转征兆' }],
+      天赋: [
+        { 名称: '风塔守闸人', 品级: '普通', 移除: false, 效果: '熟悉风轮' },
+        { 名称: '老练修塔师', 品级: '普通', 效果: '熟悉机括' },
+        { 名称: '未识别', 品级: '任意', 效果: '来历不明' },
+      ] } },
+  ]), {}, '', [], { relaxed: true });
+  expect(result.issues, JSON.stringify(result.issues)).toHaveLength(1);
+  runStateTransaction('新人物基础品级', result.apply!);
+  expect(useCharacters.getState().characters.C1).toMatchObject({
+    skills: [{ name: '守闸', rarity: '普通' }],
+    traits: [{ name: '风塔守闸人', rarity: 'D' }, { name: '老练修塔师', rarity: 'D' }],
+  });
+});
+
 it('已有角色仅追加坏行时报错，混合有效条目时不影响其余条目', () => {
   useNpc.getState().upsertNpc('C1', { name: '林川', onScene: true });
   const invalid = { op: 'insert', path: '/NPC/C1/新增技能/-', value: { 名称: '坏行', 类型: '主动' } };

@@ -33,6 +33,29 @@ describe.each(['严格','宽松','原生'])('MVU %s任务交接', mode => {
     if (mode === '原生') return applyNativeWorld(before, after);
     withRelaxedMvu(mode === '宽松', () => planQuests(before, after, '')());
   }
+  it('已规划的中间环和末环同时回显完成摘要，各只验收一次并保留顶层总结', () => {
+    commit({}, [{ ...main, 分环: main.分环.slice(0, 3) }]);
+    commit({ 完成本环:true, 本环总结:'已拿到出港登记' });
+    commit({ '分环/1/状态':'done', '分环/1/总结':'已找到巡船', 完成本环:true, 本环总结:'已按航线找到巡船和全体船员',
+      进度:'第二环已完成，进入第三环：带回船员' });
+    expect(current().currentRing).toBe(3);
+    const 末环 = { 完成本环:true, 本环总结:'末环达成，三名船员已全部回到港口', 进度:'三环全部验收通过，主线终局达成',
+      状态:'已完成', '分环/2/状态':'done', '分环/2/总结':'三名船员均已回港' };
+    if (mode === '严格') {
+      for (const override of [{ '分环/2/评级':'S' }, { '分环/1/总结':'事后改写' }, { '分环/2/奖励':'额外收益' },
+        { '分环/2/目标':'新目标' }, { 完成本环:false }, { '分环/2/状态':'skipped' }]) {
+        expect(() => commit({ ...末环, ...override })).toThrow('只读');
+        expect(current().currentRing).toBe(3);
+      }
+    }
+    commit(末环);
+    expect(state().tasks).toHaveLength(0);
+    expect(state().archivedTasks).toHaveLength(1);
+    expect(state().archivedTasks[0]).toMatchObject({status:'已完成', rings:[
+      {status:'done', summary:'已拿到出港登记'}, {status:'done', summary:'已按航线找到巡船和全体船员'},
+      {status:'done', summary:末环.本环总结},
+    ]});
+  });
   it('交接中的时限只写入新环，重复的已完成和摘要只验收一次', () => {
     const worldName = '亚人世界', endTime = '亚人世界·第5日 17:30';
     useMisc.setState({ worldName, worldTime: '亚人世界·第2日 07:17', tasks: [{ ...first, worldName, endTime }] });

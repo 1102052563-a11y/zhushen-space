@@ -142,7 +142,7 @@ function normalizeFreshCard(value: Row, note: (text: string) => void) {
   for (const key of ['技能', '新增技能', '天赋', '新增天赋']) {
     const rows = value[key];
     if (!Array.isArray(rows) && !object(rows)) continue;
-    let changed = 0, kept = 0;
+    let changed = 0, kept = 0, basic = 0;
     const normalize = (row: unknown) => {
       if (!object(row)) return row;
       let result = row;
@@ -155,16 +155,22 @@ function normalizeFreshCard(value: Row, note: (text: string) => void) {
         result = { ...result };
         delete result.遗忘;
       }
+      // 仅新人物的宽松建档接受技能栏沿用的最低品级，旧天赋不参与换档。
+      if (key.endsWith('天赋') && row.品级 === '普通' && !Object.hasOwn(row, '品质')) {
+        basic++;
+        result = { ...result, 品级: 'D' };
+      }
       if (key.endsWith('天赋') && row.移除 === false) {
         changed++;
-        const copy = { ...row };
+        const copy = { ...result };
         delete copy.移除;
         return copy;
       }
       return result;
     };
     const copy = Array.isArray(rows) ? rows.map(normalize) : Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, normalize(v)]));
-    if (changed || kept) value[key] = copy;
+    if (changed || kept || basic) value[key] = copy;
+    if (basic) note('新人物天赋 ' + basic + ' 项普通品级按基础 D 级建档');
     if (kept) note('新人物技能 ' + kept + ' 项略去未遗忘标记');
     if (changed) note('新人物' + key + ' ' + changed + ' 项' + (key.endsWith('技能') ? '消耗转为同值文本' : '略去未移除标记'));
   }
@@ -238,9 +244,10 @@ function repeatsWorld(data: Row, name: string) {
   return (name === '轮回乐园' && isHomeWorld(current)) || current.startsWith(name + '·');
 }
 
-const clock = '/世界/时间', calendar = '/杂项/轮回历', prefix = '轮回乐园·';
+const clock = '/世界/时间', calendar = '/杂项/轮回历';
 function calendarCorrection(patch: unknown[], world: Row) {
   if (typeof world.名称 !== 'string' || !isHomeWorld(world.名称)) return;
+  const prefix = world.名称.split(/[·・]/, 1)[0] + '·';
   let time: string | undefined, date: string | undefined;
   for (const item of patch) {
     if (!object(item)) continue;

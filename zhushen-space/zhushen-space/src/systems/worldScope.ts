@@ -23,6 +23,8 @@
   - `worldName` 缺失（老存档）→ **一律不冻结**。宁可漏冻，绝不误冻别的世界的人。
 */
 import { useNpc, type NpcRecord } from '../store/npcStore';
+import { usePlayer } from '../store/playerStore';
+import { isRealmHub } from './realmIdentity';
 import { useFaction } from '../store/factionStore';
 import { normWorldName, useWorldRecord } from '../store/worldRecordStore';
 import { rethrowInStateTransaction } from './stateTransactionCore';
@@ -38,9 +40,9 @@ export interface WorldScoped {
   frozenAt?: number;
 }
 
-/** 是不是轮回乐园/枢纽（含「主神空间」仅为兼容旧存档，非展示文案）。全仓单一真相。 */
+/** 玩家在任一乐园枢纽都不运行任务世界结算。自定义名称可能没有「乐园」后缀。 */
 export function isHomeWorld(name?: string): boolean {
-  return /轮回乐园|专属房间|主神空间/.test(name ?? '');
+  return isRealmHub(name, usePlayer.getState().profile?.homeParadise);
 }
 
 /** 两个世界名是否同一个世界（复用 worldRecordStore 的归一，别再写第二套） */

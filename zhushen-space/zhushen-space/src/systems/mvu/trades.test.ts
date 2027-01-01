@@ -3,6 +3,7 @@ import { useItems, type InventoryItem } from '../../store/itemStore';
 import { useLocks, lkItemField, lkNpcField } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
+import { usePlayer } from '../../store/playerStore';
 import { useLedger } from '../ledger/ledgerStore';
 import { itemCoreReset, seedItemsIfEmpty } from '../ledger/itemCore';
 import { seedWalletIfEmpty, walletReset } from '../ledger/walletCore';
@@ -59,6 +60,7 @@ afterEach(() => {
   useItems.setState(useItems.getInitialState(), true);
   useMisc.setState(useMisc.getInitialState(), true);
   useNpc.setState(useNpc.getInitialState(), true);
+  usePlayer.setState(usePlayer.getInitialState(), true);
   localStorage.clear();
 });
 
@@ -70,6 +72,100 @@ it('E6 交易事件兼容同笔旧钱货和额外服务费，拒绝尚未成交�
   settle(merchant + '你另付5乐园币登记费。', [event(sale), sold, coin(100), fee]);
   expect(bag().currency.乐园币).toBe(145);
   expect(count(blade.id)).toBeUndefined();
+});
+
+const offer = '门外，钱伯先接过公文。钱伯从怀里取出一只绣花钱袋和一张《行车证明》递到你面前，「里面是酬劳，送到货栈后再入库。」\n' +
+  '钱伯望过来，静候你表态。';
+const offerOps = [
+  insert('/物品/-', {名称:'行车证明',类型:'重要物品',数量:1,品级:'白色',效果:'通行'}),
+  insert('/物品/-', {名称:'绣花钱袋',类型:'凡物',数量:1,品级:'白色',效果:'未点数'}),
+  event({类型:'赠送',对方:'钱伯',收到:[ref('/物品/0'),ref('/物品/1')]}),
+  {op:'replace',path:'/NPC/C4/在场',value:true},
+];
+function returningDonor() {
+  const items = ['布衣','布鞋','斗笠'].map((name, i) =>
+    ({...blade, id:'I_C4_0'+(i+1), category:'防具' as const, name, effect:'防护',
+      combatStat:'物理防御力+6', durability:'15/15', score:'6', numeric:{grade:1}}));
+  useNpc.getState().upsertNpc('C4', {name:'钱伯', onScene:false, items:[...items, {...pill,id:'I_C4_04'}]});
+}
+it.each(['你','小周'])('返场人把赠礼递到%s面前仍在等答复，不从旁人的交接或候选行动推断接收，保留返场', who => {
+  returningDonor();
+  usePlayer.setState({profile:{...usePlayer.getState().profile, name:'小周'}});
+  const originalBag = structuredClone(useNpc.getState().npcs.C4.items);
+  const story = offer.replace('你面前',who+'面前') + '\n> **任务奖励已入账**\n**【候选行动】**\n1. 接过钱袋。';
+  const original = JSON.stringify(offerOps);
+  const mvu = prepare(story,offerOps);
+  expect(mvu.plan.pending).toBeUndefined();
+  expect(mvu.panelSkips?.join('')).toContain('仍在等候答复');
+  expect(mvu.trades).toEqual([]);
+  runStateTransaction('等候答复', () => new TurnSettlement(7).apply(story,'narrative',{mvu}));
+  expect(bag().items.map(i=>i.name)).toEqual([pill.name,blade.name,sword.name]);
+  expect(useNpc.getState().npcs.C4.onScene).toBe(true);
+  expect(useNpc.getState().npcs.C4.items).toEqual(originalBag);
+  expect(bag().currency.乐园币).toBe(50);
+  expect(useMisc.getState().localCurrency).toBe(60);
+  expect(JSON.stringify(offerOps)).toBe(original);
+});
+it.each([offer+'你接过行车证明和钱袋。', offer.replace('面前','手中'), offer.replace('钱伯从','旁人从'),
+  offer.replace('行车证明','路引'), offer.replace('静候你表态','骑马离开')])('返场赠礼已接收或交接不明，仍需核实档案 %#', story => {
+  returningDonor();
+  expect(prepare(story,offerOps).plan.pending).toBeTruthy();
+});
+it('赠礼混有钱款、数量不符、重复引用或缺返场指令时维持原校验', () => {
+  returningDonor();
+  expect(prepare(offer,[...offerOps,coin(50)]).plan.pending).toBeTruthy();
+  expect(prepare(offer,offerOps.slice(0,-1)).plan.pending).toBeTruthy();
+  for (const line of [ref('/物品/0'),ref('/物品/1',2)]) {
+    expect(prepare(offer,[...offerOps.slice(0,2), event({类型:'赠送',对方:'钱伯',收到:[ref('/物品/0'),line]}),
+      offerOps[3]]).plan.pending).toBeTruthy();
+  }
+});
+
+const evidence = { ...pill, id:'I_B1_09', name:'封签铜片', category:'材料' as const,
+  quantity:2, effect:'两块同匣出土的铜片。', tags:['证据'] };
+const handin = '全套证物已向关署逐项点交。书吏把印信、封签铜片与纸条收入匣中加封，盖上关署大印，当场给你《证物收执》。';
+const handinOps = [
+  { op:'remove',path:'/物品/'+evidence.id },
+  insert('/物品/-',{名称:'证物收执',类型:'重要物品',数量:1,品级:'白色',效果:'关署盖印的凭据'}),
+  event({类型:'转移',对方:'关署',交出:[ref(evidence.id)]}),
+];
+function putEvidence() {
+  itemCoreReset();
+  useItems.setState({ items:[evidence] });
+  seedItemsIfEmpty(bag().items);
+}
+
+it('同一套证物整叠点交，按原物件数和收执核实转移一次，不重复扣，也不进回收站', () => {
+  putEvidence();
+  const before = JSON.stringify(handinOps);
+  const planned = prepare(handin,handinOps);
+  expect(planned.plan.pending).toBeUndefined();
+  expect(planned.repairs?.join('')).toContain('封签铜片 ×2');
+  expect(planned.trades?.join('')).toContain('交出封签铜片×2');
+  expect(count(evidence.id)).toBe(2);
+  runStateTransaction('交证物', () => new TurnSettlement(7).apply(handin,'narrative',{mvu:planned}));
+  expect(bag().items.map(i=>[i.name,i.quantity])).toEqual([['证物收执',1]]);
+  expect(bag().recentlyDeleted).toHaveLength(0);
+  expect(bag().currency.乐园币).toBe(50);
+  expect(JSON.stringify(handinOps)).toBe(before);
+});
+
+it.each([handin.replace('全套','部分'),handin.replace('封签铜片','一块封签铜片'),handin.replace('封签铜片','三块封签铜片'),
+  handin.replace('加封','展示'),handin.replace('关署大印','另一方大印'),handin.replace('证物收执','凭条'),
+  handin+'封签铜片由你取回一块。'])('证物交割不明确，库存冲突仍拦截 %#', story => {
+  putEvidence();
+  expect(prepare(story,handinOps).plan.pending).toBeTruthy();
+  expect(count(evidence.id)).toBe(2);
+});
+
+it('没有同号整叠移除只交一份，锁定和重复事件不能用收执绕过', () => {
+  putEvidence();
+  useLocks.getState().lock(lkItemField(evidence.id,'effect'));
+  expect(prepare(handin,handinOps).plan.pending).toBeTruthy();
+  useLocks.getState().clearLocks();
+  expect(prepare(handin,[...handinOps,handinOps[2]]).plan.pending).toBeTruthy();
+  settle(handin,handinOps.slice(1));
+  expect(count(evidence.id)).toBe(1);
 });
 
 it('E7 转移拒绝同名与锁定，接收中断撤回双方', () => {
