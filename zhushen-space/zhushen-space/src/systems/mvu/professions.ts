@@ -40,8 +40,8 @@ function recipeView(r: Recipe, tree: Set<string>) {
   return {
     _编号: r.id, _名称: show(r.name), 档位: show(r.tier), _熟练度: r.progress ?? 0,
     材料: show(r.materials), 产物: show(r.output), 描述: show(r.desc), _加入时间: r.addedAt,
-    _配方树节点: !!r.alchemyId || !!r.jewelId || !!r.mechanicId || !!r.enchantId || tree.has(key(r.name)), 基础增量: 0,
-    ...(r.alchemyId || r.jewelId || r.mechanicId || r.enchantId ? { _原典: '只读，实作由合成工坊结算' } : {}),
+    _配方树节点: !!r.alchemyId || !!r.jewelId || !!r.sealId || !!r.mechanicId || !!r.enchantId || tree.has(key(r.name)), 基础增量: 0,
+    ...(r.alchemyId || r.jewelId || r.sealId || r.mechanicId || r.enchantId ? { _原典: '只读，实作由合成工坊结算' } : {}),
   };
 }
 
@@ -52,9 +52,9 @@ function professionView(sp: SubProfession, tree: Set<string>) {
     _名称: show(sp.name), _类别: show(sp.category), _档位: m.tier, _总熟练度: m.pct,
     _配方称呼: show(sp.recipeLabel), _描述: show(sp.desc), _效果: show(sp.effect), _加入时间: sp.addedAt,
     _当前档: m.tier, _本档进度: m.pct, _累计投入: m.spent, _下档所需: m.nextMin ?? null,
-    _成长倍率: m.growthMul, _待全配方质变: m.idx > seen && (!sp.recipes?.length || sp.recipes.some(r => !r.alchemyId && !r.jewelId && !r.mechanicId && !r.enchantId)),
+    _成长倍率: m.growthMul, _待全配方质变: m.idx > seen && (!sp.recipes?.length || sp.recipes.some(r => !r.alchemyId && !r.jewelId && !r.sealId && !r.mechanicId && !r.enchantId)),
     配方: Object.fromEntries(named(sp.recipes ?? []).map(([name, recipe]) => [name, {
-      ...recipeView(recipe, tree), ...(m.idx > seen && (recipe.alchemyId || recipe.jewelId || recipe.mechanicId || recipe.enchantId || recipe.mvuEvoTier === m.idx) ? { _本档已质变: true } : {}),
+      ...recipeView(recipe, tree), ...(m.idx > seen && (recipe.alchemyId || recipe.jewelId || recipe.sealId || recipe.mechanicId || recipe.enchantId || recipe.mvuEvoTier === m.idx) ? { _本档已质变: true } : {}),
       ...(recipe.specialty ? { _专精: ({ economy:'节材', potency:'增效', stability:'稳定复现' })[recipe.specialty] } : {}),
     }])),
     新增配方: [] as Data[],
@@ -73,9 +73,14 @@ const rules = [
   '      - 仅当正文明确写出主角学会了某一树外配方，才向 /副职业/职业名/配方/- 插入名称、材料、产物，可附档位和描述。获得图纸不等于学会。配方树已有的节点只能由玩家点亮，禁止代学。所有文本使用单行字符串。',
 ].join('\n');
 
+function visibleProfessions(subs: SubProfession[] | undefined) {
+  const seal = useSubProfTree.getState().progress.B1?.seal;
+  return (subs ?? []).filter(sp => !sameProf(sp.name, '封印师') || (seal?.version === 1 && seal.enrolled && !seal.pause));
+}
+
 export function buildProfessions(_input = ''): { data: Data; rules: string } {
   const tree = treeRecipes();
-  const entries = named(current() ?? []).map(([name, sp]) => [name, professionView(sp, tree)]);
+  const entries = named(visibleProfessions(current())).map(([name, sp]) => [name, professionView(sp, tree)]);
   return { data: { 副职业: Object.fromEntries(entries) }, rules: entries.length ? rules :
     '  副职业:\n    type: object\n    check:\n      - 尚无已解锁副职业。只能由玩家在配方树点亮，不根据原职业、开局背景或手中图纸自动建职业、学配方或加熟练度。' };
 }
@@ -101,7 +106,7 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
   const chars = useCharacters.getState();
   const ids = new Set(subs?.flatMap(sp => (sp.recipes ?? []).map(r => r.id)));
   let counter = 0;
-  for (const [profession, sp] of named(subs ?? [])) {
+  for (const [profession, sp] of named(visibleProfessions(subs))) {
     const base = ref[profession] as ReturnType<typeof professionView>;
     const row = record(next[profession], base);
     for (const [k, v] of Object.entries(base)) {
@@ -112,12 +117,12 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
     const names = new Set(list.map(r => key(r.name)));
     const m = subProfMastery(sp.name);
     const start = steps.length;
-    const upgraded = new Set(list.filter(r => r.alchemyId || r.jewelId || r.mechanicId || r.enchantId || r.mvuEvoTier === m.idx).map(r => r.id));
+    const upgraded = new Set(list.filter(r => r.alchemyId || r.jewelId || r.sealId || r.mechanicId || r.enchantId || r.mvuEvoTier === m.idx).map(r => r.id));
     for (const [name, r] of named(list)) {
       const old: Data = base.配方[name];
       const value = record(recipes[name], old);
       const changes = Object.fromEntries(Object.entries(old).filter(([k, v]) => v !== value[k]).map(([k]) => [k, value[k]]));
-      if (!Object.keys(changes).length || r.alchemyId || r.jewelId || r.mechanicId || r.enchantId) continue;
+      if (!Object.keys(changes).length || r.alchemyId || r.jewelId || r.sealId || r.mechanicId || r.enchantId) continue;
       const parsed = edit.safeParse(changes);
       check(parsed.success, '配方字段只读、格式或基础增量不正确');
       check(names.size === list.length && !list.some(other => other !== r && (other.id === r.id || other.id === r.name)),

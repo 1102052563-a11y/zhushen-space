@@ -69,6 +69,7 @@ export function inspectLearnedRecipe(profession: string, recipe: Recipe, invento
   const { errors, inputs, batches, materials } = inspectCraftParts(parts, inventory);
   const invalid = (reason: string): LearnedInspection => ({ ok: false, reason, modeId, materials, batches: 0, inputs: [] });
   if (recipe.jewelId) return invalid('请从宝石工坊按图实作');
+  if (recipe.sealId) return invalid('请从封印工坊按图试印');
   if (recipe.mechanicId) return invalid('请从机械工坊按图试机');
   if (!modeId) return invalid('此技法可用于剧情行动');
   if (enabledModes[modeId] === false) return invalid('此门类未开启');
@@ -83,6 +84,7 @@ export function learnedIssue(session: CraftSession, inventory: InventoryItem[]) 
   if (!session.learned) return '';
   const { profession, recipe } = session.learned;
   if (recipe.jewelId) return '请从宝石工坊按图实作';
+  if (recipe.sealId) return '请从封印工坊按图试印';
   if (recipe.mechanicId) return '请从机械工坊按图试机';
   if (ownedRecipe(profession, recipe.id) !== recipe || session.modeId !== learnedMode(profession))
     return '已学配方已变化，请重新从配方簿备料';

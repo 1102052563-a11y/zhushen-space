@@ -60,6 +60,7 @@ export const CHEST_BATCH_MAX = 10;
 
 // 保留旧档中漏标的物品手动开启入口，但不能把刚领到的奖励当作新宝箱反复开启。
 export function canSelectChest(it: InventoryItem, manual: boolean) {
+  if (it.seal || it.sealHold) return false;
   if (isLoanItem(it) || it.equipped || it.locked || it.archived ||
       !Number.isSafeInteger(it.quantity) || it.quantity <= 0) return false;
   if (isChest(it)) return true;

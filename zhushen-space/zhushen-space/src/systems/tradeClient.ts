@@ -233,6 +233,9 @@ function assertNever(_m: never): void { /* 仅用于穷尽性检查；运行时�
 function listItem(item: any, qty: number, price: number, currency: string, note: string) {
   if (!item || isLoanItem(item)) return false;
   const live = useItems.getState().items.find(x=>x.id===item.id);
+  if (live?.seal || live?.sealHold || item.seal || item.sealHold) {
+    useTrade.setState({error:'封具与在押物仅允许专业交接。'});return false;
+  }
   if (heldMechanism(live) || heldMechanism(item)) {
     useTrade.setState({error:'机械尚未交接，请先撤回驻站或解除挂载。'});
     return false;

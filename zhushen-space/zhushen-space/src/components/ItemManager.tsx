@@ -68,7 +68,7 @@ function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): v
     {item.effect && <button className="ie-effect" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{item.effect}</button>}
     {!!item.tags?.length && <div className="ie-tags">{item.tags.map(t => <span key={t}>{t}</span>)}</div>}
     <div className="ie-actions">
-      {deleting && !isBoundScythe(item) ? <>
+      {item.seal || item.sealHold ? <small>封印工坊 · {item.seal?.hold?'保管中':'专用封具'}　{item.seal?.uid}</small> : deleting && !isBoundScythe(item) ? <>
         <span>删除此物品？</span>
         <button className="ie-btn" onClick={() => setDeleting(false)}>取消</button>
         <button className="ie-btn ie-remove" onClick={onDelete}>确认删除</button>

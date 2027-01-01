@@ -108,6 +108,7 @@ function openWorkshop(regen: boolean) {
   checkLearned(C.session);
   for (const input of C.session.inputs) {
     const it = useItems.getState().items.find(x => x.id === input.itemId);
+    if (it?.seal || it?.sealHold) throw Error('封具与在押物请在封印工坊处理。');
     if (it?.mechanic || it?.mechPart || it?.mechMount) throw Error('机械与配件请在机械工坊处理，外接装备须先卸挂。');
   }
   const quote = validateAlchemy(C.session);
@@ -369,6 +370,7 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   checkLearned(sess);
   for (const input of sess.inputs) {
     const it = useItems.getState().items.find(x => x.id === input.itemId);
+    if (it?.seal || it?.sealHold) throw Error('封具与在押物请在封印工坊处理。');
     if (it?.mechanic || it?.mechPart || it?.mechMount) throw Error('机械或外接关系已变化，请重新核对工单。');
   }
   validateAlchemy(sess);

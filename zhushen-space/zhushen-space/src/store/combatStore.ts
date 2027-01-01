@@ -184,6 +184,7 @@ export interface RaidProgress {
 export interface RaidEncounter { encId: string; kind: EncounterKind; dungeonId?: string }
 
 export interface BattleState {
+  seal?: import('../systems/sealCombat').SealFight;
   mechanic?: import('../systems/mechanicCombat').MechanicFight;
   alchemy?: import('../systems/alchemyCombat').AlchemyFight;
   rules?: 'duel-v2';

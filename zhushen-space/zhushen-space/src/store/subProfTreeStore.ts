@@ -1,3 +1,5 @@
+import { useCombat } from './combatStore';
+import { SEAL_PLANS } from '../systems/sealCatalog';
 import { MECH_PLANS } from '../systems/mechanicCatalog';
 import { JEWEL_PLANS } from '../systems/jewelCatalog';
 import { ENCHANT_PLANS } from '../systems/enchantCatalog';
@@ -28,6 +30,7 @@ import { registerTreePool } from '../systems/treePool';
 
 export interface SubProfTreeProgress extends TreeAccount {
   alchemy?: import('../systems/alchemyTypes').AlchemyState;
+  seal?: import('../systems/sealTypes').SealState;
   mechanic?: import('../systems/mechanicTypes').MechState;
   jewel?: import('../systems/jewelTypes').JewelState;
   enchant?: import('../systems/enchantTypes').EnchantState;
@@ -288,8 +291,25 @@ const mechTree=assembleRecipeStar({
    })),
  })),
 });
+export const SEAL_TREE='subtree_seal_v1';
+export const SEAL_PROF='封印师';
+const sealTree=assembleRecipeStar({
+ id:SEAL_TREE,profession:SEAL_PROF,title:'封印师·留一道活扣',version:1,category:'制造',recipeLabel:'封印图',
+ coreName:'识封',nodePrefix:'seal_',coreDesc:'主动登记后免费开启。工会与星图均可取得图样，验收后开放封印工单。',
+ branches:[
+   ['a','封缄师','封存、换胆、交接','辨蜡','合媒','错位搭接','断桥换芯','传匣'],
+   ['b','解封师','逆读、取证、保全内封','看扣','辨序','逆读','寻反锁','存真'],
+   ['c','禁忌封印师','截流、预警、守护现场','听漏','定界','立副印','分担共振','交守'],
+ ].map(([id,name,desc,...training],i)=>({
+   id,name,desc,training,color:DEFAULT_BRANCH_COLORS[i],
+   notables:SEAL_PLANS.filter(p=>p.branch===id&&p.id.length===2).map(p=>({
+     name:p.name,kind:p.tier===4?'capstone':p.tier>=2?'major':'medium',tier:'一阶',
+     recipe:{name:p.name,tier:['新手','熟练','专家','大师','宗师'][p.tier],materials:p.materials,output:p.description,desc:p.limit},
+   })),
+ })),
+});
 const BUILTIN_TREES: TreeDef[] = [
-  BUILTIN_ALCHEMY, BUILTIN_FORGE, autoLayout(validateTree(enchantTree).tree), autoLayout(validateTree(jewelTree).tree), autoLayout(validateTree(mechTree).tree),
+  BUILTIN_ALCHEMY, BUILTIN_FORGE, autoLayout(validateTree(enchantTree).tree), autoLayout(validateTree(jewelTree).tree), autoLayout(validateTree(mechTree).tree), autoLayout(validateTree(sealTree).tree),
   techniqueTree('medicine', '医术', '医疗', [
     ['战地救护',
       ['伤势观察', '战地包扎', '能接触受伤目标，备有可用的绷带或急救包', '尝试稳定目标的轻度外伤，耗材和伤势按救护结果变化，无法复原断肢。'],
@@ -500,6 +520,9 @@ export const useSubProfTree = create<SubProfTreeState>()(
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
         if (!tree) return false;
+        const se=tree.id===SEAL_TREE;
+        if (se && (useCombat.getState().battle.active || charId!=='B1'||prog.seal?.version!==1||!prog.seal.enrolled||prog.seal.pause||
+          !useCharacters.getState().characters.B1?.subProfessions?.some(j=>sameProf(j.name,SEAL_PROF)))) return false;
         const mc=tree.id===MECH_TREE;
         if (mc && (charId!=='B1'||prog.mechanic?.version!==1||!prog.mechanic.enrolled||prog.mechanic.pause||
           !useCharacters.getState().characters.B1?.subProfessions?.some(j=>sameProf(j.name,MECH_PROF)))) return false;
@@ -518,16 +541,16 @@ export const useSubProfTree = create<SubProfTreeState>()(
 
         const rec = node.grants?.recipe;
         // 配方节点 rank≥1 的「再投点=质变」走 applyRecipeUpgrade（要调 AI），rankUpNode 不处理，交回面板
-        const design=(et||jw||mc)&&rec ? (mc?MECH_PLANS:jw?JEWEL_PLANS:ENCHANT_PLANS).find(p=>p.name===rec.name&&p.id.length===2) : undefined;
-        if((et||jw||mc)&&rec&&!design)return false;
-        if ((!et && !jw && !mc && rec?.name && wasRank >= 1) || !Number.isSafeInteger(paid) || paid < 0) return false;
+        const design=(et||jw||mc||se)&&rec ? (se?SEAL_PLANS:mc?MECH_PLANS:jw?JEWEL_PLANS:ENCHANT_PLANS).find(p=>p.name===rec.name&&p.id.length===2) : undefined;
+        if((et||jw||mc||se)&&rec&&!design)return false;
+        if ((!et && !jw && !mc && !se && rec?.name && wasRank >= 1) || !Number.isSafeInteger(paid) || paid < 0) return false;
         const known = chars.characters[charId]?.subProfessions?.find(p => sameProf(p.name, tree.profession));
         const { legacy } = professionTotals(tree.profession, charId);
         const legacyMastery = legacy && !Object.keys(prog.legacyMastery ?? {}).some(n => sameProf(n, tree.profession))
           ? { ...prog.legacyMastery, [tree.profession]: legacy } : prog.legacyMastery;
-        const existing = rec?.name ? known?.recipes.filter(r => design ? (mc?r.mechanicId:jw?r.jewelId:r.enchantId)===design.id : nameEq(r.name, rec.name)) : undefined;
+        const existing = rec?.name ? known?.recipes.filter(r => design ? (se?r.sealId:mc?r.mechanicId:jw?r.jewelId:r.enchantId)===design.id : nameEq(r.name, rec.name)) : undefined;
         if ((existing?.length ?? 0) > 1) throw Error('同名配方无法确定，请核对后再学习');
-        if(design && !existing?.length && known?.recipes.some(r=>nameEq(r.name,design.name)&&!(mc?r.mechanicId:jw?r.jewelId:r.enchantId))
+        if(design && !existing?.length && known?.recipes.some(r=>nameEq(r.name,design.name)&&!(se?r.sealId:mc?r.mechanicId:jw?r.jewelId:r.enchantId))
           && known.recipes.some(r=>nameEq(r.name,design.name+'·星图')))throw Error('同名旧图已占用，请先在图谱对照旧图');
         const recipeId = existing?.[0]?.id ?? 'RT_' + encodeURIComponent(tree.id) + ':' + encodeURIComponent(nodeId);
         if (!known) chars.addSubProfession(charId, { name: tree.profession, tier: '新手', category: tree.category, recipeLabel: tree.recipeLabel, desc: tree.title });
@@ -536,7 +559,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
           // 首次：学会该配方（进副职业面板的配方清单，绝不进技能/天赋栏）
           chars.addRecipe(charId, tree.profession, {
             id: recipeId, name: design&&known?.recipes.some(r=>nameEq(r.name,rec.name)) ? rec.name+'·星图' : rec.name, tier: rec.tier,
-            ...(design ? (mc?{mechanicId:design.id}:jw?{jewelId:design.id}:{enchantId:design.id}):{}),
+            ...(design ? (se?{sealId:design.id}:mc?{mechanicId:design.id}:jw?{jewelId:design.id}:{enchantId:design.id}):{}),
             progress: design?0:LEARN_PROGRESS[node.kind] ?? 20, materials: rec.materials, output: rec.output, desc: rec.desc,
           });
         }
@@ -548,6 +571,9 @@ export const useSubProfTree = create<SubProfTreeState>()(
             progress: {
               ...st.progress,
               [charId]: { ...cur, activeTreeId: prog.activeTreeId, ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 }, spent: (cur.spent ?? 0) + paid,
+                ...(se&&design&&cur.seal?{seal:{...cur.seal,revision:cur.seal.revision+1,
+                  known:[...new Set([...cur.seal.known,design.id])],
+                  flags:[...new Set([...cur.seal.flags,'星图'+(wasRank+1)+':'+design.id])]}}:{}),
                 ...(mc&&design&&cur.mechanic?{mechanic:{...cur.mechanic,revision:cur.mechanic.revision+1,
                   known:[...new Set([...cur.mechanic.known,design.id])],
                   flags:[...new Set([...cur.mechanic.flags,'星图'+(wasRank+1)+':'+design.id])]}}:{}),
@@ -576,7 +602,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
         const s = get();
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
-        if (!tree || tree.id===ENCHANT_TREE || tree.id===JEWEL_TREE || tree.id===MECH_TREE) return false;
+        if (!tree || tree.id===ENCHANT_TREE || tree.id===JEWEL_TREE || tree.id===MECH_TREE || tree.id===SEAL_TREE) return false;
         const profile = usePlayer.getState().profile;
         const ctx = { level: profile.level, tier: profile.tier, charId, ignoreTierGate: true };
         if (!canRankUp(tree, nodeId, prog, ctx).ok) return false;

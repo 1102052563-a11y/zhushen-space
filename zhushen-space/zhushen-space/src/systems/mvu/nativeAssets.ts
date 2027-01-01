@@ -336,6 +336,10 @@ export function applyNativeAssets(before: Row, after: Row, paths: readonly strin
   trades(before, after, paths, (coin, amount) => cash.set(coin, amount));
   const bag = useItems.getState();
   const items = nativeInventory('B1', bag.items, before, after) as InventoryItem[];
+  for(const kept of bag.items) if((kept.seal||kept.sealHold)&&items!==bag.items){
+    const match=items.filter(it=>it.id===kept.id);
+    if(match.length!==1 || JSON.stringify(match[0])!==JSON.stringify(kept))throw Error('封印工坊专管的实物不可由剧情更改');
+  }
   for (const [coin, amount] of cash) {
     if (coin === '当地货币') useMisc.setState(s => ({ localCurrency: s.localCurrency + amount }));
     else bag.setCurrency({ [coin]: useItems.getState().currency[coin] + amount });

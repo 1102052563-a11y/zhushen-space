@@ -197,6 +197,12 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
         <div className="item-body flex-1 overflow-y-auto p-4 space-y-4">
 
           {bound && <p className="text-xs text-amber-300 leading-relaxed">{SCYTHE_LOCK} 可正常装备和卸下。</p>}
+          {item.seal && <Field label="封印工坊">
+            <div>封具 {item.seal.uid} · {item.seal.maker} 制</div>
+            <div>有效层 {item.seal.layers} · 裂损 {item.seal.damage} · 印材 {item.seal.charges} / 2</div>
+            {item.seal.hold && <div>在押 · {item.seal.hold}，请前往保管簿查看及交接。</div>}
+            {item.seal.signed && <div>宗师署名 · {item.seal.signed}</div>}
+          </Field>}
           {serial && <Field label="机械工坊">
             <div>工号 {serial}</div>
             {item.mechanic && <div>{item.mechanic.maker} 制 · 余电 {item.mechanic.power} · 机况 {item.mechanic.condition} / 3</div>}
@@ -411,7 +417,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
         </div>
 
         {/* ── 底部操作栏 ── */}
-        <footer className="forge-item-actions item-tools">
+        {item.seal || item.sealHold ? <footer className="forge-item-actions item-tools">请在合成工坊 → 封印工坊处理此物。</footer> : <footer className="forge-item-actions item-tools">
           {/* 使用：把「使用此物品」填入输入框，发送后由 AI 结算效果（如增加属性）；旁边「−1」仅直接减数量不走 AI */}
           {canConsume && item.quantity > 0 && canDiscard(item) && (
             <>
@@ -536,7 +542,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
               <Ico d={ICO_TRASH} />
             </button>
           )}
-        </footer>
+        </footer>}
       </ItemSurface>
     </div>
   );

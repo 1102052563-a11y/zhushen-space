@@ -1,5 +1,6 @@
 import type { CombatEffect, CombatTag, TargetMode } from './combatTags';
 import { TAG_REGISTRY } from './combatTags';
+import {sealWardReady,wardSealStatus} from './sealCombatWard';
 import type { Combatant, CombatStatBlock, BattleState } from '../store/combatStore';
 import type { StatusEffect, CombatStatusMod } from '../store/playerStore';
 
@@ -129,6 +130,11 @@ export function applyDuelStatus(state:BattleState,actorId:string,targetId:string
   const detail=immune?'连续眩晕免疫':kept?'已有更强效果':full?'已达独立层数上限':willBurst?
     '清空腐败，引爆 '+Math.round(b.maxHp*.12)+' 点真实伤害':tpl.effect;
   if(probe){
+    if(!kept&&!full&&chance>0&&sealWardReady(state,actorId,targetId,e)){
+      (state.statusOdds??=[]).push({targetId,tag,name:tpl.name,...resist,chance:0,description:'一人庭可隔绝本次异常',stacks:before,nextStacks:before,turns});
+      if(chance>=1)wardSealStatus(state,actorId,targetId,e,lines);
+      return false;
+    }
     (state.statusOdds??=[]).push({targetId,tag,name:tpl.name,...resist,chance,description:detail,
       stacks:before,nextStacks:kept?before:next,turns});
     // 不展示本手未发生的掷骰结果。确定触发的效果仍参与后续伤害试算。
@@ -141,6 +147,7 @@ export function applyDuelStatus(state:BattleState,actorId:string,targetId:string
     emit('resisted');lines.push(intro+' 未生效（'+odds+'）。');return false;
   }
   if(kept||full){emit('kept');lines.push(intro+' '+detail+'。');return false;}
+  if(wardSealStatus(state,actorId,targetId,e,lines)){emit('immune');return false;}
   if(prev)target.status=target.status.filter(s=>s!==prev);
   if(willBurst){
     const lost=burst(Math.max(1,Math.round(b.maxHp*.12)));

@@ -147,6 +147,7 @@ export interface Recipe {
   smithId?: string;
   enchantId?: string;
   jewelId?: string;
+  sealId?: string;
   mechanicId?: string;
   specialty?: 'potency' | 'economy' | 'stability';
   craftSpec?: { inputs: { name: string; qty: number; category?: string; subType?: string; gradeDesc?: string; effect?: string }[] };
@@ -251,6 +252,7 @@ export function nameEq(a?: string, b?: string): boolean {
    导致同一副职业被拆成两栏。先按别名表把英文/变体映射到规范中文名，配合「纯英文新副职业一律拒建」
    彻底杜绝重复栏。key 用 normNm 归一化后的形式（去标点/小写）。 */
 const PROF_ALIAS: Record<string, string> = {
+  封印学: '封印师',
   alchemy: '炼金术', alchemist: '炼金术', 炼金: '炼金术', 炼金学: '炼金术', 炼金术士: '炼金术', 炼金师: '炼金术',
   forging: '锻造', forge: '锻造', smithing: '锻造', blacksmith: '锻造', blacksmithing: '锻造', 铁匠: '锻造', 打铁: '锻造', 锻造术: '锻造', 铸造: '锻造',
   炼器术: '炼器', 炼器师: '炼器',
@@ -558,6 +560,7 @@ export const useCharacters = create<CharacterState>()(
           const previous = recs[rIdx];
           // 旧手填表、正文补图均不能覆盖已公证原方。专精和研究保留原方 ID。
           if (previous?.alchemyId && (recipe.alchemyId !== previous.alchemyId || recipe.id !== previous.id)) return s;
+          if (previous?.sealId && (recipe.sealId !== previous.sealId || recipe.id !== previous.id)) return s;
           if (previous?.mechanicId && (recipe.mechanicId !== previous.mechanicId || recipe.id !== previous.id)) return s;
           if (previous?.jewelId && (recipe.jewelId !== previous.jewelId || recipe.id !== previous.id)) return s;
           if (previous?.enchantId && (recipe.enchantId !== previous.enchantId || recipe.id !== previous.id)) return s;
@@ -577,7 +580,7 @@ export const useCharacters = create<CharacterState>()(
         set((s) => {
           const char = ensureChar(s.characters, charId);
           const target = stripRecipeLabel(recipeName);   // 容忍 deRecipe 带「配方：」前缀
-          const list = (char.subProfessions ?? []).map((p) => sameProf(p.name, profName) ? { ...p, recipes: (p.recipes ?? []).filter((r) => !!r.mechanicId || (!nameEq(r.name, target) && r.id !== recipeName)) } : p);
+          const list = (char.subProfessions ?? []).map((p) => sameProf(p.name, profName) ? { ...p, recipes: (p.recipes ?? []).filter((r) => !!r.sealId || !!r.mechanicId || (!nameEq(r.name, target) && r.id !== recipeName)) } : p);
           return { characters: { ...s.characters, [charId]: { ...char, subProfessions: list } } };
         }),
 
@@ -587,7 +590,7 @@ export const useCharacters = create<CharacterState>()(
           const target = stripRecipeLabel(recipeName);   // 容忍 bumpRecipe 带「配方：」前缀
           const list = (char.subProfessions ?? []).map((p) => {
             if (!sameProf(p.name, profName)) return p;
-            const recs = (p.recipes ?? []).map((r) => !r.mechanicId && !r.jewelId && !r.enchantId && (nameEq(r.name, target) || r.id === recipeName) ? { ...r, progress: Math.min(100, Math.max(0, (r.progress ?? 0) + delta)) } : r);
+            const recs = (p.recipes ?? []).map((r) => !r.sealId && !r.mechanicId && !r.jewelId && !r.enchantId && (nameEq(r.name, target) || r.id === recipeName) ? { ...r, progress: Math.min(100, Math.max(0, (r.progress ?? 0) + delta)) } : r);
             return { ...p, recipes: recs };
           });
           return { characters: { ...s.characters, [charId]: { ...char, subProfessions: list } } };
@@ -681,7 +684,8 @@ export const useCharacters = create<CharacterState>()(
             const merged: SubProfession[] = [];
             for (const sp of sps) {
               const canon = canonProfName(sp.name);
-              const hit = merged.find((m) => sameProf(m.name, sp.name));
+              // 封印学和封印师的跨栏合并留到玩家主动补选，保留旧图的独立编号。
+              const hit = merged.find((m) => sameProf(m.name, sp.name) && (!sameProf(sp.name, '封印师') || nameEq(m.name,sp.name)));
               if (hit) {
                 charChanged = true;
                 if (!profHasCJK(hit.name) && profHasCJK(canon)) hit.name = canon;   // 优先保留中文规范名

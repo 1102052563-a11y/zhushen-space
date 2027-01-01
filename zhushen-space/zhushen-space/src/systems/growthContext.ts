@@ -1,3 +1,9 @@
+import { sealActive, sealState } from './seal';
+import { sealCareerContext } from './sealCareer';
+import { sealStoryContext } from './sealStory';
+import { sealWorkContext } from './sealWork';
+import { isAbyssLocked } from './derivedStats';
+import { usePlayer } from '../store/playerStore';
 import { alchemyStory } from './alchemy';
 import { jewelCareerContext } from './jewelCareer';
 import { mechCareerContext } from './mechanicCareer';
@@ -80,12 +86,21 @@ export function growthDirection(input: string, inventory: InventoryItem[], jobs:
   return lines.length ? '  【成长线索】' + lines.join(' ') : '';
 }
 
+// 副职只提供已结算的证据。未登记、已暂停、无关叙事均不添加专属线索。
+export function sealGrowthContext(input:string){
+  const s=sealState();
+  if(!sealActive() || !s || s.pause || !/封印|封具|封存|封缄|解封|禁忌|保管|霧渡|雾渡|药匣|第四声|守夜人|岸塔|鸣钟厂|原罪|移封|交接|值夜|共振|错印|钟塔|验漏|封口|隔离站|补缝|空位|工会实作/.test(input))return '';
+  const info=[sealStoryContext(s),sealWorkContext(s),sealCareerContext(s)].filter(Boolean).join(' ').replace(/[<>\r\n]/g,' ').slice(0,520);
+  const text='【封印师·只读】'+info+' 限本人和在场知情者。仿品或踪迹不作真品，不能代替玩家签约、开封、授职、授图或重复结算。';
+  return isAbyssLocked(usePlayer.getState().profile)?text.replace(/深渊|原罪物?/g,'未知异常'):text;
+}
+
 /** 正文的实际发送入口独立于资料检索。只描述本次点名的项目及适用线索，不带内部编号。 */
 export function currentGrowthContext(input: string, inventory: InventoryItem[]) {
   if (!input.trim()) return '';
   const owner = useCharacters.getState().characters.B1;
-  const jobs = owner?.subProfessions ?? [], skills = owner?.skills ?? [];
-  const lines = [mechCareerContext(input), jewelCareerContext(input), enchantContext(input), alchemyStory(input), smithStory(input), miefaStory(input), molianStory(input), growthDirection(input, inventory, jobs, skills)];
+  const jobs = (owner?.subProfessions ?? []).filter(j => !sameProf(j.name, '封印师') || (sealActive() && !sealState()?.pause)), skills = owner?.skills ?? [];
+  const lines = [sealGrowthContext(input), mechCareerContext(input), jewelCareerContext(input), enchantContext(input), alchemyStory(input), smithStory(input), miefaStory(input), molianStory(input), growthDirection(input, inventory, jobs, skills)];
   const action = work.test(input) || lesson.test(input) || task.test(input) ||
     jobs.some(sp => sp.recipes?.some(r => usesTechnique(input, r.name, sp.name)));
   if (action && !/买下|购买|出售|卖掉|售出|交易成品/.test(input)) {

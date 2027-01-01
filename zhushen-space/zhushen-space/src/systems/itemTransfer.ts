@@ -1,4 +1,4 @@
-import { useItems, ITEM_CATEGORIES, type ItemCategory, type InventoryItem, heldMechanism } from '../store/itemStore';
+import { useItems, ITEM_CATEGORIES, type ItemCategory, type InventoryItem, heldSeal, heldMechanism } from '../store/itemStore';
 import { useNpc, type NpcOwnedItem } from '../store/npcStore';
 import { isLoanItem } from './mpExchangeGuard';
 
@@ -34,6 +34,7 @@ export function movePlayerItemToNpc(npcId: string, playerItemId: string): Transf
   const src = items.items.find((it) => it.id === playerItemId);
   if (!src) return { ok: false, error: '在你的储存空间里找不到该物品' };
   if (isLoanItem(src)) return { ok: false, error: '借入装备仅供本局穿戴，无法转交。' };
+  if (heldSeal(src)) return {ok:false,error:'封具与在押物须从封印工坊交接。'};
   if (heldMechanism(src)) return {ok:false, error:'请先从机械工坊卸挂或撤回驻站。'};
   if ((src.mechanic || src.mechPart) && (src.locked || src.archived || src.quantity!==1)) return {ok:false, error:'请核对实物工号、单件数量和锁定状态。'};
   if (src.equipped) return { ok: false, error: `「${src.name}」正装备中，请先到「⚔ 装备」卸下再转移` };

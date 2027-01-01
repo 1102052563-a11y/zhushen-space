@@ -19,6 +19,8 @@ import { useGame } from '../store/gameStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useCharacters } from '../store/characterStore';
 import { tiersForPieces } from '../systems/equipSets';
+import { SealDesk } from './SealDesk';
+import { sealActive } from '../systems/seal';
 import { MechanicDesk } from './MechanicDesk';
 import { mechActive } from '../systems/mechanic';
 import { JewelDesk } from './JewelDesk';
@@ -147,6 +149,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const issue = learnedIssue(session, items);
 
   const [showAll, setShowAll] = useState(false);
+  const [se,setSe] = useState(false);
+  useSubProfTree(s=>s.progress.B1?.seal);
   const [mc,setMc] = useState(false);
   useSubProfTree(s=>s.progress.B1?.mechanic);
   const hasMech=mechActive()||items.some(i=>!!i.mechanic);
@@ -235,6 +239,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
 
   const generating = busy || session.phase === 'generating';
   const preview = session.phase === 'preview' && !!session.pending;
+  if (se) return <SealDesk fromWorkshop back={()=>setSe(false)} close={onClose}/>;
   if (mc && hasMech) return <MechanicDesk fromWorkshop back={()=>setMc(false)} close={onClose}/>;
   if (jw && jewelActive()) return <JewelDesk fromWorkshop back={()=>setJw(false)} close={onClose}/>;
   if (ench && enchantActive()) return <EnchantDesk fromWorkshop back={()=>setEnch(false)} close={onClose}/>;
@@ -250,6 +255,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
         <div data-sheet-head="" className="px-4 py-3 border-b border-edge bg-panel flex flex-wrap gap-2 items-center justify-between">
           <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="craft" /> 合成工坊</h2>
           <div className="flex flex-wrap items-center gap-2 min-w-0 ml-auto text-[12px]">
+            {session.phase==='idle' && <button className="craft-book-button" onClick={()=>setSe(true)}>{sealActive()?'封印工坊':'封印工坊 · 预览'}</button>}
             {hasMech && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setMc(true)}>{mechActive()?'机械工坊':'机械整备'}</button>}
             {jewelActive() && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setJw(true)}>宝石工坊</button>}
             {enchantActive() && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setEnch(true)}>附魔工坊</button>}

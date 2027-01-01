@@ -32,8 +32,8 @@ const CHEST_EXCLUDE_CATS = new Set<string>(['武器', '防具', '饰品', '宝�
  *  首选：物品演化打的专属标签 CHEST_TAG（或 subType=宝箱）——最权威、绕过一切名称启发式；
  *  兜底：名称强匹配（旧存档里未打标签的宝箱 / AI 漏标时），并排除装备大类与明显非宝箱容器（弹匣/工具箱…）。
  *  面板另有手动识别，兼容缺少宝箱标签的旧容器。*/
-export function isChest(it?: Pick<InventoryItem, 'name' | 'category' | 'subType' | 'tags' | 'equipped'> | null): boolean {
-  if (!it) return false;
+export function isChest(it?: Pick<InventoryItem, 'name' | 'category' | 'subType' | 'tags' | 'equipped' | 'seal' | 'sealHold'> | null): boolean {
+  if (!it || it.seal || it.sealHold) return false;
   if (it.equipped) return false;
   if ((it.tags ?? []).includes(CHEST_TAG)) return true;            // 首选：专属标签
   if (String(it.subType ?? '') === CHEST_TAG) return true;        // 首选：subType=宝箱

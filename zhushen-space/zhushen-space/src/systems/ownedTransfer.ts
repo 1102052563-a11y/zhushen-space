@@ -1,4 +1,4 @@
-import { useItems, isResourcePseudoItem, type InventoryItem, heldMechanism } from '../store/itemStore';
+import { useItems, isResourcePseudoItem, type InventoryItem, heldSeal, heldMechanism } from '../store/itemStore';
 import { useNpc, type NpcOwnedItem } from '../store/npcStore';
 
 type Move = {
@@ -36,6 +36,7 @@ export function transferOwnedItem(data: Move): void {
   const original: (InventoryItem | NpcOwnedItem)[] = fromPlayer ? player.items : other?.items ?? [];
   const src = exactSource(original, data);
   if (!src || src.locked || isResourcePseudoItem(src)) throw new TransferRejected('未找到唯一可转移的物品或物品已锁定');
+  if (heldSeal(src as InventoryItem)) throw new TransferRejected('封具与在押物须从封印工坊交接。');
   if (heldMechanism(src as InventoryItem)) throw new TransferRejected('请先从机械工坊卸挂或撤回驻站。');
   const count = src.quantity ?? 1;
   if (!Number.isSafeInteger(count) || count < qty) throw new TransferRejected('移交物品数量不足');

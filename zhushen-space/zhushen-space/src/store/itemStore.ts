@@ -332,6 +332,8 @@ export interface SocketedGem {
 }
 
 export interface InventoryItem {
+  seal?: import('../systems/sealTypes').SealDevice;
+  sealHold?: string;
   mechanic?: import('../systems/mechanicTypes').MechMachine;
   mechPart?: import('../systems/mechanicWorkParts').MechPart;
   mechMount?: string;  // 已挂外件对应的机械工号，卸挂时双向解除
@@ -552,12 +554,13 @@ export const ITEM_STACK_LIMIT = 9999;
 // 正文、商店和导入共用入口。不能用一个任意大的数量让客户端无界地创建新行。
 export const MAX_ITEM_GAIN = ITEM_STACK_LIMIT * 1000;
 
+export function heldSeal(it?: ItemGain) { return !!(it?.seal || it?.sealHold) }
 export function heldMechanism(it?: ItemGain) {
   return !!(it?.mechMount || it?.mechanic?.mount || it?.mechanic?.stationed);
 }
 
 function stackKey(it: ItemGain): string | undefined {
-  if (it.mechanic || it.mechPart || it.mechMount) return;
+  if (heldSeal(it) || it.mechanic || it.mechPart || it.mechMount) return;
   if (!it.name?.trim() || !isStackableCat(it.category) || it.category === '载具' || it.equipped ||
       it.locked || it.archived || it.exchangeCost || it.acquisition === '世界专属兑换' ||
       it.settlementChestId || it.molianBinding || it.smith || it.enchant || it.jewel ||
@@ -583,6 +586,10 @@ export function canStackItems(a: ItemGain, b: ItemGain): boolean {
 export function stackItemGain(items: InventoryItem[], item: ItemGain, nextId: (rows: InventoryItem[]) => string,
   canFill: (existing: InventoryItem) => boolean = () => true): InventoryItem[] {
   let remaining = item.quantity ?? 1;
+  if (heldSeal(item)) {
+    if(!item.seal?.uid || remaining!==1 || items.some(i=>i.seal?.uid===item.seal?.uid)) throw Error('封具须为独立实物且编号唯一');
+    item={...item,locked:true,equipped:false,equipSlot:undefined};
+  }
   if (item.mechanic || item.mechPart || item.mechMount) {
     const uid = item.mechanic?.uid || item.mechPart?.uid;
     if (remaining !== 1 || uid && items.some(i => i.mechanic?.uid === uid || i.mechPart?.uid === uid))
@@ -649,7 +656,7 @@ export const useItems = create<ItemState>()(
         set((s) => {
           const bound=s.items.find(it=>isBoundScythe(it)&&
             (it.id===(item as {id?:string}).id || it.molianBinding===item.molianBinding || it.name===item.name));
-          if(bound) return s;
+          if(bound || s.items.some(it=>heldSeal(it)&&it.id===item.id)) return s;
           if (isBrokenDurability(item.durability)) item = { ...item, equipped: false, equipSlot: undefined };
           // 防御网：任何入库路径(开箱/赠予/导入)都把复合品级收敛为单一档（与 stateParser 同护栏）
           if (item.gradeDesc) {
@@ -706,6 +713,7 @@ export const useItems = create<ItemState>()(
       updateItem: (id, patch) =>
         set((s) => ({ items: s.items.map(it => {
           if (it.id !== id) return it;
+          if(heldSeal(it) || patch.seal || patch.sealHold)return it;
           const next = { ...it, ...patch };
           if (it.forgeName?.locked) { next.name = it.name; next.forgeName = it.forgeName; }
           if(it.mechanic || it.mechPart || it.mechMount) {
@@ -725,7 +733,7 @@ export const useItems = create<ItemState>()(
 
       removeItem: (id) => {
         const row = get().items.find(it=>it.id===id);
-        if(isBoundScythe(row)||heldMechanism(row))return;
+        if(isBoundScythe(row)||heldSeal(row)||heldMechanism(row))return;
         markAccountedRemoval(id);   // 经官方方法移除（多为交易/赠予等主动转出）→ 登记，看门狗不误捞
         set((s) => {
           const it = s.items.find((x) => x.id === id);
@@ -740,7 +748,7 @@ export const useItems = create<ItemState>()(
       consumeItem: (id, quantity) =>
         set((s) => {
           const it0 = s.items.find((x) => x.id === id);
-          if(isBoundScythe(it0)||heldMechanism(it0))return s;
+          if(isBoundScythe(it0)||heldSeal(it0)||heldMechanism(it0))return s;
           if (it0) { try { itemConsume(it0.name, it0.gradeDesc, quantity); } catch { /* 物品影子记账失败绝不阻断 */ } }
           return {
             items: s.items.flatMap((it) => {
@@ -757,7 +765,7 @@ export const useItems = create<ItemState>()(
       // 移入「最近删除」回收站：从背包移除 + 记下删除回合与原因（解除装备态，恢复时不占槽）；表头去重保最近，封顶 100
       binItem: (item, info) => {
         const row = get().items.find(it=>it.id===item.id);
-        if(isBoundScythe(row)||heldMechanism(row))return;
+        if(isBoundScythe(row)||heldSeal(row)||heldMechanism(row))return;
         markAccountedRemoval(item.id);   // 进最近删除也登记（与 binIds 双保险，防 recentlyDeleted 单回合溢出 100 时漏判）
         set((s) => {
           logItemEvent(s.itemTurn, info?.kind === 'used' ? '消耗/使用' : '销毁/丢失', item.name, info?.reason);
@@ -774,7 +782,7 @@ export const useItems = create<ItemState>()(
       // 批量移入回收站：玩家在储存空间勾选多件后一次性删除（锁定/装备件由调用方先剔除）。
       // 一次 set 完成，避免逐件调 binItem 触发 N 次持久化写入（100+ 件时明显卡顿）。
       binItems: (items, info) => {
-        const bound=new Set(get().items.filter(it=>isBoundScythe(it)||heldMechanism(it)).map(it=>it.id));
+        const bound=new Set(get().items.filter(it=>isBoundScythe(it)||heldSeal(it)||heldMechanism(it)).map(it=>it.id));
         const list = (items ?? []).filter(it=>it && !bound.has(it.id));
         if (list.length === 0) return;
         for (const it of list) markAccountedRemoval(it.id);
@@ -809,7 +817,7 @@ export const useItems = create<ItemState>()(
         set((s) => {
           const target = s.items.find((it) => it.id === id);
           const norm = normalizeEquipSlot(slot, target?.category);
-          if (!target || !norm || isBrokenDurability(target.durability)) return s;   // 规范化槽位（armor:armor→armor:upper 等），与装备面板一致
+          if (!target || heldSeal(target) || !norm || isBrokenDurability(target.durability)) return s;   // 规范化槽位（armor:armor→armor:upper 等），与装备面板一致
           return { items: s.items.map((it) => {
             if (it.id === id) return { ...it, equipped: true, equipSlot: norm };
             // 同槽位的旧装备先卸回背包，避免被新装备"覆盖"后看不见
@@ -833,7 +841,7 @@ export const useItems = create<ItemState>()(
       clearBag: () => {
         let removed = 0;
         set((s) => {
-          const kept = s.items.filter((it) => it.equipped || it.locked || it.archived || it.tactical || heldMechanism(it));   // 已装备/已锁定/不常用空间(収納) 都保留
+          const kept = s.items.filter((it) => it.equipped || it.locked || it.archived || it.tactical || heldSeal(it) || heldMechanism(it));   // 已装备/已锁定/不常用空间(収納) 都保留
           removed = s.items.length - kept.length;
           return { items: kept };
         });

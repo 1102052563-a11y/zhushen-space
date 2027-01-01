@@ -11,7 +11,7 @@ export function isMaterialAvailable(it: InventoryItem, allowEquipped = false): b
 // 机械工坊复核工号和挂载关系后才可操作，其他工坊不得消耗已装件。
 export function stockUnlocked(it: InventoryItem, allowEquipped = false): boolean {
   return !!it.id && Number.isSafeInteger(it.quantity) && it.quantity > 0 &&
-    !it.locked && !it.archived && (allowEquipped || !it.equipped) && !isBoundScythe(it) && !isLoanItem(it) &&
+    !it.seal && !it.sealHold && !it.locked && !it.archived && (allowEquipped || !it.equipped) && !isBoundScythe(it) && !isLoanItem(it) &&
     !useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length;
 }
 

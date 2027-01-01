@@ -27,6 +27,8 @@ import { alchemyFight, alchemyKind, alchemyCommand, applyAlchemyItem, afterAlche
 import type { Skill } from '../store/characterStore';
 import type { BattleState, CombatStatBlock, Combatant, Side, CombatActionKind, DomainState } from '../store/combatStore';
 import { useCombat, newLogId } from '../store/combatStore';
+import { prepareSeal, isSealOrder, sealOrderIssue, beforeSealHand, applySealOrder, sealRound } from './sealCombat';
+import { wardSealStatus } from './sealCombatWard';
 import {
   parseCombatSpec, applyDamageModifiers, strengthBonus, dexterityBonus, TAG_REGISTRY, EXECUTE_THRESHOLD,
   aggregatePassives, aggregateTriggers, mergePassive, equipmentPassive, CRIT_BASE,
@@ -433,7 +435,9 @@ export function assembleBattle(
   const alchemy=blocks.B1?.side==='player'&&!blocks.B1.isTransient&&!ids.some(id=>id.startsWith('MP_'))?alchemyFight():undefined;
   const mechanic=!ids.some(id=>id.startsWith('MP_'))&&!['connecting','connected'].includes(useMp.getState().status)
     ?prepareMechanic(blocks):undefined;
+  const seal=prepareSeal(blocks);
   return {
+    ...(seal?{seal}:{}),
     ...(alchemy?{alchemy}:{}),
     ...(mechanic?{mechanic}:{}),
     active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : ctx.training ? {training:true}:{}),
@@ -874,7 +878,7 @@ export function tickRoundStart(state: BattleState): void {
 /* 道具战斗效果：关键词推断（炸弹→伤害、毒瓶→DoT、丹药→回血、药剂→回蓝/增益、护身符→护盾、解毒丹→解控） */
 export interface ItemEffect { kind: 'damage' | 'dot' | 'heal' | 'restoreEp' | 'shield' | 'buff' | 'cleanse' | 'none'; amount: number; aoe: boolean; toEnemy: boolean; name: string; grade: number }
 export function inferItemEffect(item: any): ItemEffect {   // 导出：敌人 AI「濒死吃药」复用同一判定（单一来源）
-  if(item?.mechanic||item?.mechPart)return {kind:'none',amount:0,aoe:false,toEnemy:false,name:item.name,grade:0};
+  if(item?.seal||item?.sealHold||item?.mechanic||item?.mechPart)return {kind:'none',amount:0,aoe:false,toEnemy:false,name:item.name,grade:0};
   if(item?.alchemy){
     const kind=alchemyKind(item);
     return {kind,amount:0,aoe:false,toEnemy:kind==='damage',name:item.alchemy.id,grade:gradeToNum(item.gradeDesc)};
@@ -924,6 +928,11 @@ type ActionOptions = {
 
 export function settleAction(opts: ActionOptions): SettleOutcome {
   const who=opts.state.participants[opts.actorId];
+  if(isSealOrder(opts.itemId)){
+    const reason=sealOrderIssue(opts.state,opts.actorId,opts.kind,opts.targetIds,opts.itemId!,opts.automatic);
+    if(reason)return {state:structuredClone(opts.state),actorName:opts.state.initialState[opts.actorId]?.name??opts.actorId,
+      logLines:[reason],defeated:[],skipped:true};
+  }
   if(isMechOrder(opts.itemId)){
     const reason=mechOrderIssue(opts.state,opts.actorId,opts.kind,opts.targetIds,opts.itemId!,opts.automatic);
     if(reason)return {state:structuredClone(opts.state),actorName:opts.state.initialState[opts.actorId]?.name??opts.actorId,
@@ -1037,6 +1046,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   const defeated: string[] = [];
   if (!actor || !actorBlock) return { state, logLines, actorName, defeated, skipped: true };
   if(state.mechanic)mechNextAction(state,actor,logLines);
+  if(state.seal&&opts.actorId==='B1')beforeSealHand(state,logLines);
   let mechContacted=false;
   const power = combatPower(state);
   const effCombatStats = (c: Combatant, b: CombatStatBlock) => combatStats(c, b, power);
@@ -1227,6 +1237,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         : opts.actorId.startsWith('MP_') ? (mpCombatItems[opts.actorId] ?? [])   // 联机来宾道具：房主从注册表读
         : (useNpc.getState().npcs[opts.actorId]?.items ?? []);
       const item = inv.find((i: any) => i.id === opts.itemId) ?? inv.find((i: any) => i.name === opts.itemId);
+      if(isSealOrder(opts.itemId)){
+        applySealOrder(state,opts.itemId!,opts.targetIds[0],logLines);
+        return {state,logLines,actorName,defeated};
+      }
+      if(item?.seal||item?.sealHold)return {state,logLines:['封具须走专门施印指令，在押物不可作通用道具。'],actorName,defeated,skipped:true};
       if(isMechOrder(opts.itemId)){
         applyMechOrder(state,opts.itemId!,opts.targetIds[0],machineHit(state,logLines,defeated),logLines);
         return {state,logLines,actorName,defeated};
@@ -1257,7 +1272,14 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         for (const tid of tg) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
           if (ie.kind === 'damage') { const { lost, note } = damageHp(state,tc,Math.max(ie.amount,dmgFloor),opts.actorId); logLines.push(`${actorName} 投出「${ie.name}」，${tb.name} 受到 ${lost} 点伤害${note}。`); addStat(actor, 'dealt', lost); addStat(tc, 'taken', lost); noteMaxHit(state, opts.actorId, tid, lost, `「${ie.name}」`); if (tc.curHp <= 0 && !defeated.includes(tid)) defeated.push(tid); }
-          else { const pStacks = Math.min(15, Math.max(3, Math.round(ie.amount / 3))); if(duel){inflict(opts.actorId,tid,{tag:'poison',stacks:pStacks},ie.name,atkAnchor);continue;} const pUnit = Math.max(1, Math.round(atkAnchor * 0.03)); applyCombatStatus(tc, { name: '中毒', emoji: '🧪', tone: 'debuff', effect: `中毒（${pStacks} 层×${pUnit}/回合）`, mod: { poisonStacks: pStacks, poisonUnit: pUnit }, toEnemy: true }, state.round); logLines.push(`${actorName} 用「${ie.name}」使 ${tb.name} 中毒。`); }
+          else {
+            const pStacks = Math.min(15, Math.max(3, Math.round(ie.amount / 3)));
+            if(duel){inflict(opts.actorId,tid,{tag:'poison',stacks:pStacks},ie.name,atkAnchor);continue;}
+            if(wardSealStatus(state,opts.actorId,tid,{tag:'poison'},logLines))continue;
+            const pUnit = Math.max(1, Math.round(atkAnchor * 0.03));
+            applyCombatStatus(tc, { name: '中毒', emoji: '🧪', tone: 'debuff', effect: `中毒（${pStacks} 层×${pUnit}/回合）`, mod: { poisonStacks: pStacks, poisonUnit: pUnit }, toEnemy: true }, state.round);
+            logLines.push(`${actorName} 用「${ie.name}」使 ${tb.name} 中毒。`);
+          }
         }
       } else {
         let tg = ie.aoe ? aliveIds(state, actorBlock.side) : pick(opts.targetIds, actorBlock.side);
@@ -1599,6 +1621,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
             if (duel && tpl.mod.cannotAct && tc.controlWard) {
               logLines.push(tb.name + ' 刚恢复行动，抵抗了连续眩晕。'); continue;
             }
+            if(wardSealStatus(state,opts.actorId,tid,e,logLines))continue;
             applyCombatStatus(tc, duel && tpl.mod.cannotAct ? { ...tpl, rounds: Math.min(2, tpl.rounds ?? 1) } : tpl, state.round, opts.actorId);
             if(tc.miefa?.daomo&&specTarget==='enemy')delayFear(state,actor,tc,logLines,skillText);
             logLines.push(`${actorName} 以${label}使 ${tb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】（${tpl.effect}）。`);
@@ -1933,6 +1956,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       return true;
     }
     const tpl = buildStatusTpl(e.tag, e, oAtk);
+    if(tpl && wardSealStatus(state,ownerId,tgtId,e,logLines))return false;
     if (tpl && !(tc.controlWard && tpl.mod.cannotAct)) { applyCombatStatus(tc, tpl, state.round, ownerId); logLines.push(`  ↳ ${source} 触发·使 ${tbb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】。`); return true; }
     return false;
   }
@@ -2145,6 +2169,7 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
           if (p) mark.cover[id] = { guardedBy: p.guardedBy, defending: p.defending, curShield: p.curShield };
         }
       }
+      if(state.seal)sealRound(state);
       state.round += 1;
       // 新一轮：清防御姿态、清护盾（STS 式格挡每回合重置）、冷却递减
       for (const id of Object.keys(state.participants)) {

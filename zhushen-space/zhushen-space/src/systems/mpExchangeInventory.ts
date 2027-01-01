@@ -14,7 +14,7 @@ export type ExchangeItem = Pick<InventoryItem, typeof textFields[number] | typeo
 // 与 RoomExchange.js 一致，输出次序固定。报价中只包含可公开的装备属性。
 export function quoteItem(raw?: InventoryItem | ExchangeItem): ExchangeItem | undefined {
   const input = raw as InventoryItem;
-  if (!input || !['武器', '防具', '饰品'].includes(input.category) || input.equipped ||
+  if (!input || input.seal || input.sealHold || !['武器', '防具', '饰品'].includes(input.category) || input.equipped ||
       input.locked || input.archived || input.gems?.length || isLoanItem(input) ||
       !Number.isSafeInteger(input.quantity) || input.quantity < 1) return;
   const item: Record<string, unknown> = {};

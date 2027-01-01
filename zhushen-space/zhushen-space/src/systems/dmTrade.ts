@@ -1,4 +1,4 @@
-import { useItems, ITEM_CATEGORIES, type ItemCategory, type CurrencyWallet, type InventoryItem, heldMechanism } from '../store/itemStore';
+import { useItems, ITEM_CATEGORIES, type ItemCategory, type CurrencyWallet, type InventoryItem, heldSeal, heldMechanism } from '../store/itemStore';
 import { useNpc, type NpcOwnedItem } from '../store/npcStore';
 import { reportFacilityOutcome } from './facilityBridge';
 import { useDm, type DmDeal, type DmDealItem, type DmThread } from '../store/dmStore';
@@ -116,7 +116,8 @@ export function settleDmDeal(thread: DmThread, deal: DmDeal): DmSettleResult {
   if (deal.giveItem) {
     const it = findPlayerItem(items.items, deal.giveItem);
     if (!it || it.locked || it.archived) return { ok: false, error: '原物品已改变、被锁定或无法唯一确认，请重新选择。' };
-    if (heldMechanism(it)) return {ok:false,error:'请先从机械工坊卸挂或撤回驻站。'};
+    if (heldSeal(it)) return {ok:false,error:'封具与在押物须从封印工坊交接。'};
+  if (heldMechanism(it)) return {ok:false,error:'请先从机械工坊卸挂或撤回驻站。'};
     if (it.equipped) return { ok: false, error: `「${it.name}」正装备中，请先卸下再交易` };
     const need = Math.max(1, deal.giveItem.qty || 1);
     if (!Number.isSafeInteger(it.quantity) || it.quantity < need) return { ok: false, error: `「${it.name}」数量不足：需 ${need}，现有 ${it.quantity}` };

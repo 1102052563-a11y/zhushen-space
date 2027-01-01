@@ -1,3 +1,4 @@
+import { useCombat } from '../store/combatStore';
 import { sameProf, useCharacters, type Skill, type Trait } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
@@ -116,6 +117,11 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
 
 export function settleSubProfTraining(name: string, points: number, pay: Pay) {
   return runStateTransaction('副职业进修', () => {
+    if (sameProf(name,'封印师')) {
+      if (useCombat.getState().battle.active) throw Error('战斗中不能进修封印师');
+      const state = useSubProfTree.getState().progress.B1?.seal;
+      if (state?.version!==1 || !state.enrolled || state.pause) throw Error('请先在副职业界面登记或恢复封印研习');
+    }
     if (sameProf(name,'机械师')) {
       const state = useSubProfTree.getState().progress.B1?.mechanic;
       if (state?.version!==1 || !state.enrolled || state.pause) throw Error('请先在副职业界面登记或恢复机械研习');

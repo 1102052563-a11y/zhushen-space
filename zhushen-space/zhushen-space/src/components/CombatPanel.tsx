@@ -13,6 +13,7 @@ import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { alchemyCommands, alchemyPlan, alchemyWarning } from '../systems/alchemyCombat';
 import { MechanicCombat } from './MechanicCombat';
+import { SealCombat } from './SealCombat';
 import { chooseSmith, smithActions, smithPrompt } from '../systems/smithCombat';
 import { ENCHANT_FEED, ENCHANT_HIT, canFeed, enchantOffer, enchantImmune } from '../systems/enchantCombat';
 import { newLogId } from '../store/combatStore';
@@ -448,7 +449,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   // 当前出手角色可用的战斗道具（B1 取背包，队友取 NPC 物品；排除装备/已装备/空数量；要有效果或属消耗类）
   const actorItems = useMemo(() => (curId === 'B1' || (mpMode === 'guest' && curId === `MP_${mySeatId}`)) ? playerItems : (npcsMap[curId ?? '']?.items ?? []), [curId, mpMode, mySeatId, playerItems, npcsMap]);
   const usableItems = useMemo(() => actorItems.filter((i: any) =>
-    !i.mechanic && !i.mechPart && !i.jewel && !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
+    !i.seal && !i.sealHold && !i.mechanic && !i.mechPart && !i.jewel && !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
     !i.equipped && (i.quantity ?? 0) > 0 && !/武器|防具|饰品|宝石/.test(i.category ?? '')
     && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? '')) && inferItemEffect(i).kind !== 'none'
   ), [actorItems,curId,battle.alchemy]);
@@ -760,6 +761,10 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
               )}
               <EndStats battle={battle} />
+              {!!battle.seal?.facts.length&&<div className="rounded bg-emerald-950/30 p-2 text-xs text-emerald-100">
+                <b>封印实录 · {battle.seal.name} · 印材余 {battle.seal.charges}</b>
+                {battle.seal.facts.slice(-6).map((line,i)=><div key={i}>{line}</div>)}
+              </div>}
               {battle.mechanic?.used&&<div className="rounded bg-sky-950/30 p-2 text-xs text-sky-100">
                 <b>机械实录 · {battle.mechanic.name} · 余电 {battle.mechanic.power} · 机况 {battle.mechanic.condition}/3</b>
                 {battle.mechanic.facts.slice(-6).map((line,i)=><div key={i}>{line}</div>)}
@@ -833,6 +838,8 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {battle.seal&&curId==='B1'&&!mpMode&&!apiBusy&&!failure&&!autoOn&&
+                <SealCombat battle={battle} send={(id,cmd)=>onPlayerAction('item',[id],undefined,cmd)} />}
               {battle.mechanic&&curId==='B1'&&!mpMode&&!apiBusy&&!failure&&!autoOn&&
                 <MechanicCombat battle={battle} send={(id,cmd)=>onPlayerAction('item',[id],undefined,cmd)} />}
               {curActor?.jewel && !battle.raid && !mpMode && !apiBusy && !failure &&
