@@ -14,6 +14,8 @@ import { useItems } from '../store/itemStore';
 import { alchemyCommands, alchemyPlan, alchemyWarning } from '../systems/alchemyCombat';
 import { MechanicCombat } from './MechanicCombat';
 import { SealCombat } from './SealCombat';
+import { RoamCombatPanel } from './RoamCombatPanel';
+import { isRoamSkill } from '../systems/roamTree';
 import { chooseSmith, smithActions, smithPrompt } from '../systems/smithCombat';
 import { ENCHANT_FEED, ENCHANT_HIT, canFeed, enchantOffer, enchantImmune } from '../systems/enchantCombat';
 import { newLogId } from '../store/combatStore';
@@ -461,9 +463,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const hazard=alchemyWarning(battle);
 
   const activeSkills = useMemo(() => actorSkills.filter(s =>
-    !blockedSkill(curActor?.miefa,s) && !blockedMolianSkill(curActor?.molian,s) &&
+    !blockedSkill(curActor?.miefa,s) && !blockedMolianSkill(curActor?.molian,s) && (curId!=='B1' || !isRoamSkill(s)) &&
     (duel ? !isPassiveAbility(s) : !/被动/.test(s.skillType ?? '')) && hasCombatAction(s,duel)
-  ), [actorSkills, duel,curActor?.miefa, curActor?.molian]);
+  ), [actorSkills,curId, duel,curActor?.miefa, curActor?.molian]);
   const selSkill = activeSkills.find((s) => s.id === skillId);
   const skillCd = (id: string) => curActor?.cooldowns?.[id] ?? 0;
   // EP 消耗单一来源（与引擎/敌AI同一函数：authored 与品级×maxEp 百分比取大）；蓄力技当回合只需一半
@@ -838,6 +840,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {battle.roam&&curId==='B1'&&!mpMode&&!apiBusy&&!failure&&!autoOn&&
+                <RoamCombatPanel key={battle.battleId} battle={battle}
+                  send={(id,cmd)=>onPlayerAction('skill',[id],cmd)} />}
               {battle.seal&&curId==='B1'&&!mpMode&&!apiBusy&&!failure&&!autoOn&&
                 <SealCombat battle={battle} send={(id,cmd)=>onPlayerAction('item',[id],undefined,cmd)} />}
               {battle.mechanic&&curId==='B1'&&!mpMode&&!apiBusy&&!failure&&!autoOn&&

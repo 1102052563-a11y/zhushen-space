@@ -1,6 +1,7 @@
 import type { TreeDef, TreeNode } from '../store/skillTreeStore';
 import { isUnlocked, nodeCostFor, nodeMaxRank, nodeRank, gatePass, tierIdxOf, type TreeCtx, type ProgressLike } from './skillTree';
 import { MIEFA_TREE_ID, miefaRequired } from './miefaTree';
+import { ROAM_TREE_ID, roamRequired } from './roamTree';
 import { MOLIAN_TREE_ID, molianRequired } from './molianTree';
 
 type GoalStep = { node: TreeNode; from: number; to: number; cost: number };
@@ -20,7 +21,7 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
     }
     // 旧能力只抵首次。其余精进照当前单价计算，终极到手后的后续操作再走传承优惠。
     return nodeCostFor(node,ctx,progress) +
-      (to - from - 1) * ((tree.id===MOLIAN_TREE_ID || tree.id === MIEFA_TREE_ID) && node.sink ? 4 : nodeCostFor(node,ctx));
+      (to - from - 1) * ((tree.id===ROAM_TREE_ID || tree.id===MOLIAN_TREE_ID || tree.id === MIEFA_TREE_ID) && node.sink ? 4 : nodeCostFor(node,ctx));
   }
   function requireRank(node: TreeNode, to: number) {
     const current = node.socket ? Number(isUnlocked(progress, node.id)) : nodeRank(progress, node.id);
@@ -43,6 +44,7 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
     needs.set(node.id, { node, from: current, to, cost: stepCost(node,current,to) });
   }
   if (target.sink) for (const n of tree.nodes) {
+    if(tree.id===ROAM_TREE_ID && !roamRequired(n,target.branch))continue;
     if(tree.id===MOLIAN_TREE_ID && !molianRequired(n,target.branch))continue;
     if (tree.id === MIEFA_TREE_ID && (!progress?.miefa ||
         !miefaRequired(n,progress.miefa,{ ranks:progress.ranks ?? {}, sockets:progress.sockets }))) continue;
@@ -55,7 +57,7 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
   let cost = 0;
   for (const step of steps) {
     const n = step.node;
-    if (!n.socket && (tree.id===MOLIAN_TREE_ID||(tree.id===MIEFA_TREE_ID&&n.branch==='daomo')||!ctx.expressBranches?.has(n.branch))) {
+    if (!n.socket && (tree.id===ROAM_TREE_ID||tree.id===MOLIAN_TREE_ID||(tree.id===MIEFA_TREE_ID&&n.branch==='daomo')||!ctx.expressBranches?.has(n.branch))) {
       if (!gatePass(n, ctx) && tierIdxOf(n.tierGate) > tierIdxOf(tier)) tier = n.tierGate;
       if (n.spentGate && spent + cost < n.spentGate) gate = Math.max(gate, n.spentGate);
     }

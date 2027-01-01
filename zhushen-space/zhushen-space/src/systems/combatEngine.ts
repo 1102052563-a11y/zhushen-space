@@ -28,6 +28,9 @@ import type { Skill } from '../store/characterStore';
 import type { BattleState, CombatStatBlock, Combatant, Side, CombatActionKind, DomainState } from '../store/combatStore';
 import { useCombat, newLogId } from '../store/combatStore';
 import { prepareSeal, isSealOrder, sealOrderIssue, beforeSealHand, applySealOrder, sealRound } from './sealCombat';
+import { ROAM_CMD, afterRoamAction, castRoam, roamContact, roamEscape, roamMitigate, roamMoveFor, roamPreventRegen, roamRound, type RoamMove } from './roamCombat';
+import { prepareRoam, roamCurrent } from './roamCombatRuntime';
+import { isRoamSkill } from './roamTree';
 import { wardSealStatus } from './sealCombatWard';
 import {
   parseCombatSpec, applyDamageModifiers, strengthBonus, dexterityBonus, TAG_REGISTRY, EXECUTE_THRESHOLD,
@@ -285,9 +288,9 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
     const p = usePlayer.getState().profile;
     const equippedFull = useItems.getState().items.filter((it) => it.equipped);
     const b1c = useCharacters.getState().characters['B1'];
-    const { combatAttrs: attrs, derived: d, maxHp, maxEp } = playerCombatStats(p, equippedFull, b1c?.skills, b1c?.traits);
+    const { combatAttrs: attrs, derived: d, maxHp, maxEp } = playerCombatStats(p, equippedFull, b1c?.skills?.filter(x=>!isRoamSkill(x)), b1c?.traits?.filter(x=>!isRoamSkill(x)));
     const g = useGame.getState().player;
-    const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)].filter(v=>!('molianGrant' in v && v.molianGrant) && !(scythe && 'id' in v && scythe.skillIds?.includes(String(v.id)))).filter(v=>!input || !blockedSkill({skills:input.skills,sealed:input.sealed??[]},{id:'id' in v?String(v.id):'',name:v.name??''}));
+    const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)].filter(v=>!isRoamSkill(v)).filter(v=>!('molianGrant' in v && v.molianGrant) && !(scythe && 'id' in v && scythe.skillIds?.includes(String(v.id)))).filter(v=>!input || !blockedSkill({skills:input.skills,sealed:input.sealed??[]},{id:'id' in v?String(v.id):'',name:v.name??''}));
     return {
       ...(input && {miefaInput:input}),
       ...(scythe && {molianInput:scythe}),
@@ -436,8 +439,10 @@ export function assembleBattle(
   const mechanic=!ids.some(id=>id.startsWith('MP_'))&&!['connecting','connected'].includes(useMp.getState().status)
     ?prepareMechanic(blocks):undefined;
   const seal=prepareSeal(blocks);
+  const roam=!participants.B1?.miefa&&!participants.B1?.molian?prepareRoam(blocks,ctx.training):undefined;
   return {
     ...(seal?{seal}:{}),
+    ...(roam?{roam}:{}),
     ...(alchemy?{alchemy}:{}),
     ...(mechanic?{mechanic}:{}),
     active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : ctx.training ? {training:true}:{}),
@@ -585,6 +590,7 @@ export function combatSkillPayment(actor: Combatant, block: CombatStatBlock, ski
   if (nonCombat) reason = '没有可施展的战斗效果';
   else if (blockedSkill(actor.miefa,skill)) reason = '此技能已封存或由灭法战斗栏控制';
   else if (blockedMolianSkill(actor.molian,skill)) reason = '请使用魔镰战斗栏';
+  else if (b1 && isRoamSkill(skill)) reason = '请使用漫游猎人战斗栏';
   else if (rooted(actor) && /位移|瞬移|闪现|突进/.test(skill.name+(skill.skillType??''))) reason = '定身中';
   else if (b1 && power?.locked(skill.id)) reason = '未开启专属形态';
   else if (isSilenced(actor)) reason = '被沉默';
@@ -805,7 +811,7 @@ export function tickRoundStart(state: BattleState): void {
         text: b.name+' 受到持续效果 '+lost+' 点伤害'+note+(state.rules?'（'+caption+'）':'')+'。',narration,timestamp:Date.now() });
       for (const ln of fireBossPhases(state, id)) state.log.push({ id: newLogId(), round: state.round, type: 'system', actorId: id, text: ln, timestamp: Date.now() });   // DoT 压过阶段线也转阶段
     }
-    if (c.curHp > 0 && hot > 0) {
+    if (c.curHp > 0 && hot > 0 && !roamPreventRegen(state,c)) {
       const before = c.curHp; recoverLife(state,c,hot,b.maxHp);
       if (c.curHp > before) state.log.push({ id: newLogId(), round: state.round, type: 'system', actorId: id, text: `${b.name} 持续回复 ${c.curHp - before} 点生命。`, timestamp: Date.now() });
     }
@@ -928,6 +934,12 @@ type ActionOptions = {
 
 export function settleAction(opts: ActionOptions): SettleOutcome {
   const who=opts.state.participants[opts.actorId];
+  let roamMove:RoamMove|undefined;
+  if(opts.skillId?.startsWith(ROAM_CMD)){
+    if(!opts.itemId && roamCurrent(opts.state))roamMove=roamMoveFor(opts.state,opts.actorId,opts.kind,opts.targetIds,opts.skillId,opts.automatic);
+    if(!roamMove)return {state:structuredClone(opts.state),actorName:opts.state.initialState[opts.actorId]?.name??opts.actorId,
+      logLines:['当前无法执行这条漫游指令，请重新选择。'],defeated:[],skipped:true};
+  }
   if(isSealOrder(opts.itemId)){
     const reason=sealOrderIssue(opts.state,opts.actorId,opts.kind,opts.targetIds,opts.itemId!,opts.automatic);
     if(reason)return {state:structuredClone(opts.state),actorName:opts.state.initialState[opts.actorId]?.name??opts.actorId,
@@ -945,11 +957,12 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
   if(intent?.reason||stale||who?.miefa?.daomo?.trapped && opts.kind==='flee' && who.miefa.daomo.trapped>who.miefa.steps)
     return {state:structuredClone(opts.state),actorName:opts.state.initialState[who.id].name,
       logLines:[intent?.reason|| (stale?'该招式已过期。':'独守尚须面对一轮追兵。')],defeated:[],skipped:true};
-  const result=resolveAction(opts,intent?.move);
+  const result=resolveAction(opts,intent?.move,roamMove);
   const actor=result.state.participants[opts.actorId];
   if(actor&&result.state.mechanic)finishMechAction(result.state,opts.state,actor,opts.itemId,!!result.skipped,result.logLines);
   if(actor)smithEndTurn(actor);
   if(actor?.enchant)enchantTurnEnd(actor,who?.enchant,result.logLines);
+  if(actor&&result.state.roam)afterRoamAction(result.state,opts.state,actor,opts.kind,!!result.skipped,result.logLines);
   if(actor&&result.state.alchemy)afterAlchemyAction(result.state,opts.actorId,opts.kind,!!result.skipped,
     alchemyTools(result.state,result.logLines,result.defeated),result.logLines);
   if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
@@ -1031,7 +1044,7 @@ function machineHit(b:BattleState,log:string[],defeated:string[]):MachineHit{
   };
 }
 
-function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActions').MiefaMove): SettleOutcome {
+function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActions').MiefaMove,roamMove?:RoamMove): SettleOutcome {
   const state: BattleState = structuredClone(opts.probe ? { ...opts.state, log: [] } : opts.state);
   const duel = state.rules === 'duel-v2';
   if (duel || state.statusEvents || opts.probe?.skill?.numeric?.mvu) {
@@ -1098,6 +1111,13 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   const contact=new Map<string,MiefaStrike>();
   let movePower=0;
   let mlMove:MolianMove|undefined;
+  if(roamMove){
+    if(roamMove.cost&&interruptEnergy(actor,false,rng,logLines))return {state,logLines,actorName,defeated,skipped:true};
+    castRoam(state,roamMove,logLines);
+    if(!roamMove.power)return {state,logLines,actorName,defeated};
+    movePower=roamMove.power;
+    if(roamMove.other)targetIds=[...targetIds,roamMove.other];
+  }
   const forging=opts.kind==='skill' && opts.skillId?.startsWith(SMITH_SKILL);
   const smithMove=forging?smithAction(state,actor,opts.skillId!,targetIds):undefined;
   let conversion:string|undefined;
@@ -1157,7 +1177,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     // ── 蓄力中：继续灌注 / 释放 / 中断 ──
     const ch = actor.charging;
     skill = abilities.skills.find((s: Skill) => ch.skillId ? s.id === ch.skillId : s.name === ch.name);
-    if (skill && (!hasCombatAction(skill, duel)||blockedSkill(mf,skill)||blockedMolianSkill(ml,skill))) skill = undefined;
+    if (skill && (!hasCombatAction(skill, duel)||actor.id==='B1'&&isRoamSkill(skill)||blockedSkill(mf,skill)||blockedMolianSkill(ml,skill))) skill = undefined;
     if (skill && ch.epPerTurn && interruptEnergy(actor,isMagicSkill(skill),rng,logLines)){
       delete actor.charging;
       return {state,logLines,actorName,defeated,skipped:true};
@@ -1216,8 +1236,10 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     if(opts.kind==='flee'&&state.mechanic&&mechEscape(state,actor,logLines))return {state,logLines,actorName,defeated};
     if (opts.kind==='flee' && state.alchemy?.pursuit===actor.id) {
       delete state.alchemy.pursuit;
-      logLines.push('死亡爪截住 '+actorName+'，本次撤退失败。');
-      return {state,logLines,actorName,defeated};
+      if(!roamEscape(state,actor,logLines)){
+        logLines.push('死亡爪截住 '+actorName+'，本次撤退失败。');
+        return {state,logLines,actorName,defeated};
+      }
     }
     if (duel && opts.kind === 'flee') {
       actor.left = true;
@@ -1314,6 +1336,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     }
     if (skill) {
       const { reason, ep, bar, amount, nonCombat } = combatSkillPayment(actor, actorBlock, skill, power);
+      if(opts.actorId==='B1'&&isRoamSkill(skill))return {state,logLines:['请从漫游猎人栏选择。'],actorName,defeated,skipped:true};
       if(blockedMolianSkill(ml,skill)){
         logLines.push('请从魔镰战斗栏选择招式。');
         return {state,logLines,actorName,defeated,skipped:true};
@@ -1403,7 +1426,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   let firstStrike=ordinary;
   const useFoil=ordinary && actor.enchant?.foil && (opts.automatic ? actor.enchant.auto : opts.itemId===ENCHANT_HIT);
   const bfBlock = bfNum(state.battlefieldAffixes, 'blockMult');
-  const label = (skill ? '「'+skill.name+'」' : smithMove?.move || mlMove?.name || mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
+  const label = (skill ? '「'+skill.name+'」' : roamMove?.name || smithMove?.move || mlMove?.name || mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
   if (skill) actor.lastSkillIds = [skill.id, ...(actor.lastSkillIds ?? [])].slice(0, 2);   // 记最近两次施放（敌AI「不连放同技」读取）
   const myEff = effCombatStats(actor, actorBlock);
   const atkTier = magic ? myEff.matk : myEff.patk;
@@ -1520,7 +1543,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     }
     switch (e.tag) {
       case 'deal': case 'pierce': case 'lifesteal': case 'execute': {
-        const times = mlMove || daomoMove ? 1 : Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));
+        const times = roamMove || mlMove || daomoMove ? 1 : Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));
         if (duel) {
           // 同一招的连段共用防御、力量加成、暴击和触发判定。追加段折合为有限增幅。
           for (const tid of ids) {
@@ -1673,7 +1696,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     const react = elementReaction(immuneHit?null:elem, tc);      // 元素反应（P3）：蒸汽×1.25 / 感电触发眩晕
     const segments = duel ? (e.times ?? 1) : 1;
     const extra = duel ? Math.min(.5, Math.max(0, hits - segments) * .15) : 0;
-    const power = ((e.mult ?? 0) * atkTier + (e.flat ?? 0)) * segments * cap * (1 + extra);
+    const power = ((roamMove?.other===tidIn ? .85 : e.mult??0) * atkTier + (e.flat ?? 0)) * segments * cap * (1 + extra);
     const open = !!(duel && tc.exposed);
     const melee=!magic && !/投枪|远程|射击|实射|高压晶枪|弓影接力|回星穿阵|放逐/.test(label+(skill?.skillType||''));
     const art=mf && melee && !contact.has(tid)?miefaAttack(state,actor,tc,skill,logLines):undefined;
@@ -1751,6 +1774,10 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       dmg=smithStrike(actor,tc,dmg,smithMove?.move==='破盾重击',logLines);
     }
     const shieldBefore=tc.curShield;
+    if(eligible&&state.roam){
+      if(state.roam.tether?.target===actor.id)dmg=Math.round(dmg*.75);
+      if(direct)dmg=roamMitigate(state,actor,tc,dmg,logLines);
+    }
     if(eligible&&state.mechanic)dmg=mechAdjust(state,actor,tc,dmg,!opts.automatic,logLines);
     const reduceHit=eligible && (tc.enchant?.rune||state.participants.B1?.jewel?.guard||state.mechanic)
       ? (hp:number)=>{
@@ -1762,6 +1789,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     const { absorbed, lost, note } = mlMove?.execute&&dmg>0&&tc.curShield<=0
       ? {...damageHp(state,tc,dmg,opts.actorId,true),absorbed:0}
       : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce',0,eligible,reduceHit);
+    if(state.roam&&eligible&&(direct||roamMove)&&lost+absorbed>0)roamContact(state,actor,tc,roamMove,logLines);
     if(charged)enchantHit(actor,tc,lost,absorbed,logLines);
     let cut=initial&&eligible&&actor.enchant?.rune?enchantPierce(state,actor,tc,shieldBefore,logLines):0;
     if(initial&&eligible&&actor.jewel?.pierce)cut+=jewelPierce(state,actor,tc,absorbed,logLines);
@@ -2008,14 +2036,14 @@ function limitedTargets(ids: string[], skill?: Skill): string[] {
 export function previewTargets(state: BattleState, actorId: string, targetId?: string, skill?: Skill, enchant=false): ActionPreview[] {
   const actor = state.participants[actorId], b = state.initialState[actorId];
   if (!actor || !b || actor.left || actor.curHp <= 0 || isDomainSkill(skill)) return [];
-  if (skill && (!hasCombatAction(skill, !!state.rules)||blockedMolianSkill(actor.molian,skill))) return [];
+  if (skill && (!hasCombatAction(skill, !!state.rules)||actorId==='B1'&&isRoamSkill(skill)||blockedMolianSkill(actor.molian,skill))) return [];
   if (state.rules && skill && specialTarget(skill)) return []; // 非攻击的特殊技由 specialAction 预览。
   const mode = actionTarget(skill,!!state.rules);
   const enemy = b.side === 'player' ? 'enemy' : 'player';
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules && !state.mechanic && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return ids.flatMap(id => {
+  if (!state.roam && !state.rules && !state.mechanic && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -2054,7 +2082,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2' || state.mechanic || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.roam || state.rules === 'duel-v2' || state.mechanic || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);
@@ -2170,6 +2198,7 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
         }
       }
       if(state.seal)sealRound(state);
+      if(state.roam)roamRound(state);
       state.round += 1;
       // 新一轮：清防御姿态、清护盾（STS 式格挡每回合重置）、冷却递减
       for (const id of Object.keys(state.participants)) {

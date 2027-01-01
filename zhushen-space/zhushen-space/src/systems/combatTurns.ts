@@ -10,6 +10,9 @@ import { useItems } from '../store/itemStore';
 import { alchemyCommand, alchemyPlan } from './alchemyCombat';
 import { isMechOrder, mechOrderIssue } from './mechanicCombat';
 import { isSealOrder, sealOrderIssue } from './sealCombat';
+import { ROAM_CMD, roamMoveFor } from './roamCombat';
+import { roamCurrent } from './roamCombatRuntime';
+import { isRoamSkill } from './roamTree';
 import { SMITH_SKILL, smithAction, smithPrompt } from './smithCombat';
 import { ENCHANT_HIT, ENCHANT_FEED, enchantOffer } from './enchantCombat';
 import { useNpc } from '../store/npcStore';
@@ -42,6 +45,10 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   let isStatusCast=false;
   const actor=state.participants[actorId];
   const automatic=!!useCombat.getState().config.autoBattle;
+  const roaming=skillId?.startsWith(ROAM_CMD);
+  const roamMove=roaming&&!itemId&&roamCurrent(state)?roamMoveFor(state,actorId,kind,targetIds,skillId!,automatic):undefined;
+  if(roaming&&!roamMove)return;
+  if(roamMove)isStatusCast=!roamMove.power;
   if(smithPrompt(state))return;
   if(itemId===ENCHANT_HIT){
     if(automatic || kind!=='attack' || targetIds.length!==1 || !state.participants[targetIds[0]])return;
@@ -88,7 +95,7 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
       isStatusCast=!option.power;
     } else {
       const sk=useCharacters.getState().characters[actorId]?.skills?.find(s=>s.id===skillId||s.name===skillId);
-      if(sk && blockedMolianSkill(actor?.molian,sk))return;
+      if(sk && (actorId==='B1'&&isRoamSkill(sk)||blockedMolianSkill(actor?.molian,sk)))return;
     }
   }
   if(actor?.miefa && kind==='skill' && !actor.charging && !actor.miefa.reseal){
@@ -130,10 +137,11 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
     const weapon = equipment?.find(item => item.equipped && item.category === '武器')?.name;
     const skillName = skillId?.startsWith(MIEFA_PREFIX) && actor?.miefa ? skillId.slice(MIEFA_PREFIX.length)
       : skillId?.startsWith(MOLIAN_PREFIX) && actor?.molian ? skillId.slice(MOLIAN_PREFIX.length)
+      : roamMove ? roamMove.name
       : smith ? skillId!.slice(SMITH_SKILL.length)
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
-    const narration = sealing || mechanical || out.logLines.some(line=>line.startsWith('【机械】')) || alchemical || smith || itemId===ENCHANT_FEED || itemId===ENCHANT_HIT ||
+    const narration  = roaming || out.logLines.some(line=>line.startsWith('【漫游】')) || sealing || mechanical || out.logLines.some(line=>line.startsWith('【机械】')) || alchemical || smith || itemId===ENCHANT_FEED || itemId===ENCHANT_HIT ||
       (st.participants.B1?.jewel?.facts.length??0)>(state.participants.B1?.jewel?.facts.length??0) ||
       (st.participants.B1?.enchant?.facts.length??0)>(state.participants.B1?.enchant?.facts.length??0) || !!actor.smith?.yieldAttack || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')

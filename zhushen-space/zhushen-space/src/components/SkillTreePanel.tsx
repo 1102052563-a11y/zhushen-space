@@ -4,6 +4,8 @@ import { MIEFA_TREE_ID, MIEFA_LEGACY_ID, miefaHasLegacy } from '../systems/miefa
 import { MiefaPanel } from './MiefaPanel';
 import { useVisibleSkillTrees } from './useVisibleSkillTrees';
 import { MOLIAN_TREE_ID } from '../systems/molian';
+import { ROAM_TREE_ID } from '../systems/roam';
+import { RoamPanel } from './RoamPanel';
 import { MolianPanel } from './MolianPanel';
 import { useState } from 'react';
 import { useSkillTree, nodeEffectiveGrant, skillTreeProgress, type NodeGrants } from '../store/skillTreeStore';
@@ -72,8 +74,8 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const treeList = Object.values(trees).filter(t=>t.id!==MIEFA_LEGACY_ID || miefaHasLegacy(current));
   const active = current?.activeTreeId ? trees[current.activeTreeId] : undefined;
   const tree = (browse && trees[browse]) || active ||
-    treeList.find(t => t.id !== MIEFA_TREE_ID && t.id !== MOLIAN_TREE_ID && t.profession && t.profession === profile.profession) ||
-    treeList.find(t => t.id !== MOLIAN_TREE_ID) || treeList[0];
+    treeList.find(t => t.id !== MIEFA_TREE_ID && t.id !== MOLIAN_TREE_ID && t.id !== ROAM_TREE_ID && t.profession && t.profession === profile.profession) ||
+    treeList.find(t => t.id !== MOLIAN_TREE_ID && t.id !== ROAM_TREE_ID) || treeList[0];
   const preview = !!tree && tree !== active;
   const prog = skillTreeProgress('B1', tree?.id);
   const busy = !!upgradingId || !!embeddingId || !!awakeningId;
@@ -107,7 +109,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const deltaLabel = attrDeltaText(diff) || '六维不变';
   const activate = () => {
     if (!tree || !preview || busy || useSkillTree.getState().progress.B1 !== current) return;
+    if(tree.id===ROAM_TREE_ID)return;
+    if(active?.id===ROAM_TREE_ID && current?.roam?.busy){setUpMsg(current.roam.busy);return}
     const tip = [
+      active?.id===ROAM_TREE_ID && '切走后暂停漫游猎人技能，实付和手记保留。',
       active?.id === MIEFA_TREE_ID && '切走后暂停灭法传承，选回可继续。',
       active?.id === MOLIAN_TREE_ID && '切走后暂停魔镰技能与试炼，已付代价保留。',
       tree.id === MIEFA_TREE_ID && (current?.miefa?.nodes.includes('A0') ? '将恢复灭法传承及绝魔限制。' : '请在「灭法传承」确认初醒后启用职业能力。'),
@@ -267,7 +272,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       if (raw?.trait && typeof raw.trait === 'object') terminal.trait = raw.trait;
       if (c && (c.ptAttr || c.name)) {
         const core = { itemId: item.id, itemName: item.name, name: c.name || item.name, effect: c.effect || '', ptAttr: c.ptAttr, radius: selNode.socketRadius };
-        if (tree.id===MIEFA_TREE_ID || tree.id===MOLIAN_TREE_ID) {
+        if (tree.id===ROAM_TREE_ID || tree.id===MIEFA_TREE_ID || tree.id===MOLIAN_TREE_ID) {
           useSkillTree.getState().embedSocket('B1', selNode.id, core);
           setUpMsg('星核已嵌入，强化范围内点亮的微星。');
         } else if (terminal.skill || terminal.trait) {
@@ -288,11 +293,12 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       onTree={browseTo} onSelect={selectNode} busy={busy}
       status={(preview ? '预览' : '主修') + ' · ' + effTier} notice={upMsg} expressBranches={expressBranches} highlightConstId={hlConst}
       banner={<>
-        {preview && <div className="path-current">
+        {preview && tree?.id!==ROAM_TREE_ID && <div className="path-current">
           <span>预览 · {deltaLabel}，正式职业不变</span>
           <button type="button" onClick={activate}>设为主修</button>
         </div>}
         {tree?.id===MIEFA_TREE_ID && <MiefaPanel close={onClose} preview={preview} select={selectNode} selected={selId} />}
+        {tree?.id===ROAM_TREE_ID && <RoamPanel preview={preview} select={selectNode} available={avail} />}
         {tree?.id===MOLIAN_TREE_ID && <MolianPanel preview={preview} close={onClose} select={selectNode} />}
         <TreeTargetLink close={onClose} jump={browseTo} />
       </>}
@@ -310,10 +316,11 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
               className="bg-panel2 border border-edge rounded px-1.5 py-1 text-[12px] text-slate-200 outline-none focus:border-god/50">
               <option value={0}>默认（{SKILLTREE_TUNING.maxRankDefault} 次）</option>
               <option value={1}>1 次·一点点满</option>
+              {tree.id!==ROAM_TREE_ID&&<>
               <option value={2}>2 次</option>
               <option value={3}>3 次</option>
               <option value={5}>5 次</option>
-              <option value={10}>10 次</option>
+              <option value={10}>10 次</option></>}
             </select>
           </label>
           <button disabled={preview || busy} onClick={doRespec}>洗点</button>
@@ -328,7 +335,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
             {c.complete ? '★' : '☆'} {c.name} · {c.lit}/{c.total}
             <small>{asText(c.displayReward?.skill?.name || c.displayReward?.trait?.name || c.desc)}</small>
           </button>
-          {c.complete && <button onClick={() => doAwaken(c)} disabled={preview || busy}>
+          {tree.id!==ROAM_TREE_ID && c.complete && <button onClick={() => doAwaken(c)} disabled={preview || busy}>
             {awakeningId === c.id ? '觉醒中…' : '觉醒'}</button>}
         </div>)}
       </div> : null}

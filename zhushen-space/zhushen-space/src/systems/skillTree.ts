@@ -3,12 +3,14 @@
    职责：潜能点预算 · 阶位 gate · 解锁结算校验 · 树契约校验(DAG) · 自动布局
    类型定义在 store/skillTreeStore.ts（此处 type-only 引用，无运行时循环依赖）。
    ──────────────────────────────────────────────────────────────────────────── */
-import { TIERS, normalizeTier, realmFromLevel } from './derivedStats';
+import { TIERS, normalizeTier, realmFromLevel, isAbyssLocked } from './derivedStats';
 import { ATTR_KEYS, ATTR_LABEL, type AttrDelta } from './attrBonus';
 import type { TreeDef, TreeNode } from '../store/skillTreeStore';
 import { allTreePool } from './treePool';
 import { miefaGate, type MiefaState } from './miefa';
 import { MIEFA_TREE_ID, MIEFA_LEGACY_ID, miefaRequired, miefaSkillBlock, recordedLevel, type MiefaReview } from './miefaTree';
+import { ROAM_TREE_ID, type RoamState } from './roam';
+import { roamGate, roamRequired } from './roamTree';
 import { MOLIAN_TREE_ID, type MolianState } from './molian';
 import { molianGate, molianRequired } from './molianTree';
 
@@ -39,14 +41,14 @@ function normName(s?: string): string { return String(s ?? '').trim().toLowerCas
 /* 主角已拥有的技能+天赋名集合（规范化），喂给 expressBranchIds 判路。 */
 export function ownedNameSet(skills?: { name?: string }[], traits?: { name?: string }[]): Set<string> {
   const out = new Set<string>();
-  for (const x of skills ?? []) if (x?.name && !('molianGrant' in x && x.molianGrant)) out.add(normName(x.name));
-  for (const x of traits ?? []) if (x?.name) out.add(normName(x.name));
+  for (const x of skills ?? []) if (x?.name && !('roamGrant' in x && x.roamGrant) && !('molianGrant' in x && x.molianGrant)) out.add(normName(x.name));
+  for (const x of traits ?? []) if (x?.name && !('roamGrant' in x && x.roamGrant)) out.add(normName(x.name));
   return out;
 }
 /* 哪些 branch 的终极(capstone)技能/天赋已被主角拥有 → 该 branch 提前解锁。 */
 export function expressBranchIds(tree: TreeDef | undefined, owned: Set<string> | undefined): Set<string> {
   const out = new Set<string>();
-  if (!tree || !owned || !owned.size) return out;
+  if (!tree || tree.id===ROAM_TREE_ID || !owned || !owned.size) return out;
   for (const n of tree.nodes) {
     if (n.kind !== 'capstone' || n.sink || !n.branch) continue;
     const nm = n.grants?.skill?.name || n.grants?.trait?.name;
@@ -56,6 +58,7 @@ export function expressBranchIds(tree: TreeDef | undefined, owned: Set<string> |
 }
 /* 节点实际花费：传承提前解锁的路线全程 1 点；否则 node.cost。 */
 export function nodeCostFor(node: TreeNode, ctx?: TreeCtx, progress?: ProgressLike): number {
+  if (node.id.startsWith('roam.')) return node.cost??0;
   if (node.cost === 0) return 0;
   if (progress?.activeTreeId===MOLIAN_TREE_ID && node.sink) return 4;
   if (progress?.activeTreeId === MIEFA_TREE_ID) {
@@ -146,6 +149,7 @@ export interface ProgressLike {
   activeTreeId?: string;
   miefa?: MiefaState;
   daomoPast?: { credit:Record<string,number[]> };
+  roam?: RoamState;
   molian?: MolianState;
   molianWeaponUnavailable?: boolean;
   miefaCarry?: Record<string,MiefaReview>;
@@ -186,6 +190,11 @@ export function gatePass(node: TreeNode, ctx: TreeCtx): boolean {
 
 /* 星核位由镶嵌激活，没有可分配的 rank。无尽节点只检查有限加点节点。 */
 export function allNonSinkMaxed(tree: TreeDef, progress: ProgressLike | undefined): boolean {
+  if (tree.id===ROAM_TREE_ID) {
+    const m=progress?.roam;
+    return !!m?.route && tree.nodes.every(n=>!roamRequired(n,m.route)||
+      (!roamGate(n,m)&&nodeRank(progress,n.id)>=nodeMaxRank(n,tree)));
+  }
   if (tree.id===MOLIAN_TREE_ID) {
     const m=progress?.molian;
     return !!(m?.route && m.eligible && nodeRank(progress,'A0')) && tree.nodes.every(n=>
@@ -213,6 +222,12 @@ export function canRankUp(
   const cur = nodeRank(progress, nodeId);
   if (cur >= nodeMaxRank(node, tree)) return { ok: false, reason: node.sink ? '已达上限' : '已点满' };
   // 资格先于传承折扣、无阶位和自定义上限，预览与实际结算共用。
+  if (tree.id===ROAM_TREE_ID) {
+    if(tierIdxOf(node.tierGate)>=4 && isAbyssLocked(ctx))return {ok:false,reason:'五阶资料解封后可修习'};
+    const reason=roamGate(node,progress?.roam);
+    if(reason)return {ok:false,reason};
+    if(!gatePass(node,{...ctx,ignoreTierGate:false}))return {ok:false,reason:'本次修行需要'+node.tierGate};
+  }
   if (tree.id === MOLIAN_TREE_ID) {
     const reason=molianGate(node,progress?.molian);
     if (reason) return {ok:false,reason};
@@ -260,7 +275,7 @@ export function canRankUp(
   if (!express && !gatePass(node, ctx)) return { ok: false, reason: `阶位不足：需 ${node.tierGate}（现 ${effectiveTierName(ctx.tier, ctx.level)}）` };
   const spent = progress?.treeSpent ?? progress?.spent ?? 0;
   if (!express && node.spentGate && spent < node.spentGate) return { ok: false, reason: `本树需累计投入 ${node.spentGate} 潜能点（现 ${spent}）` };
-  if (node.sink && !allNonSinkMaxed(tree, progress)) return { ok: false, reason: tree.id===MOLIAN_TREE_ID || tree.id === MIEFA_TREE_ID
+  if (node.sink && !allNonSinkMaxed(tree, progress)) return { ok: false, reason: tree.id===ROAM_TREE_ID || tree.id===MOLIAN_TREE_ID || tree.id === MIEFA_TREE_ID
     ? '需先点满共通必修、当前主道和生效的星核延伸' : '需先点满其余全部节点' };
   const avail = availablePP(progress, ctx);
   const cost = nodeCostFor(node, ctx,progress);
@@ -274,12 +289,13 @@ export function treeAttrDelta(tree: TreeDef | undefined, progress: ProgressLike 
   const out: AttrDelta = {};
   if (!tree) return out;
   for (const n of tree.nodes) {
+    if (tree.id===ROAM_TREE_ID && (!nodeRank(progress,'roam.A0')||roamGate(n,progress?.roam)))continue;
     if (tree.id===MOLIAN_TREE_ID && (!nodeRank(progress,'A0')||molianGate(n,progress?.molian))) continue;
     if (tree.id === MIEFA_TREE_ID && n.branch !== 'trunk' && n.branch !== progress?.miefa?.route) continue;
     const r = nodeRank(progress, n.id);
     if (r <= 0 || !n.ptAttr) continue;
     // 新灭法无尽从七阶起生效。四阶后六维已经直接使用真实属性口径，一次只加一点。
-    const mul = n.realAttr && tree.id !== MIEFA_TREE_ID && tree.id !== MOLIAN_TREE_ID ? SKILLTREE_TUNING.realAttrMul : 1;
+    const mul = n.realAttr && tree.id !== MIEFA_TREE_ID && tree.id !== MOLIAN_TREE_ID && tree.id !== ROAM_TREE_ID ? SKILLTREE_TUNING.realAttrMul : 1;
     for (const k of ATTR_KEYS) {
       const v = (n.ptAttr as any)[k];
       if (v) out[k] = (out[k] ?? 0) + v * r * mul;
@@ -291,6 +307,8 @@ export function treeAttrDelta(tree: TreeDef | undefined, progress: ProgressLike 
     if (core?.active === false) continue;   // 已拆卸的星核不计加成（脉络链与已点点数保留）
     const sNode = tree.nodes.find((n) => n.id === sid);
     if (!sNode || !core?.ptAttr) continue;
+    if(tree.id===ROAM_TREE_ID && (!nodeRank(progress,'roam.A0')||roamGate(sNode,progress?.roam)||
+      !sNode.prereqs.every(id=>nodeRank(progress,id)>0)))continue;
     if(tree.id===MOLIAN_TREE_ID && (!nodeRank(progress,'A0')||molianGate(sNode,progress?.molian)||
       !sNode.prereqs.every(id=>nodeRank(progress,id)>0)))continue;
     if (tree.id === MIEFA_TREE_ID && (sNode.branch !== 'trunk' && sNode.branch !== progress?.miefa?.route ||
@@ -299,6 +317,7 @@ export function treeAttrDelta(tree: TreeDef | undefined, progress: ProgressLike 
     let cnt = 0;
     for (const n of tree.nodes) {
       if (tree.id === MIEFA_TREE_ID && n.branch !== 'trunk' && n.branch !== progress?.miefa?.route) continue;
+      if(tree.id===ROAM_TREE_ID && roamGate(n,progress?.roam))continue;
       if(tree.id===MOLIAN_TREE_ID && molianGate(n,progress?.molian))continue;
       if (n.id === sid || isBigNode(n) || n.sink || n.socket || (n.layer ?? 0) <= 0) continue;   // 只算微星
       if (nodeRank(progress, n.id) < 1) continue;
@@ -319,12 +338,14 @@ export function growthSummary(tree: TreeDef | undefined, progress: ProgressLike 
   const bp = new Map<string, number>();
   for (const n of tree.nodes) {
     const r = nodeRank(progress, n.id);
+    if(tree.id===ROAM_TREE_ID && n.branch!=='trunk' && n.branch!==progress?.roam?.route)continue;
     if (r > 0 && n.branch && (n.layer > 0 || n.prereqs.length > 0)) bp.set(n.branch, (bp.get(n.branch) ?? 0) + r);
   }
   const topBranches = [...bp.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([id]) => branchName(id));
   const frontier: string[] = [];
   for (const n of tree.nodes) {
     if (nodeRank(progress, n.id) > 0 || n.sink || n.socket) continue;
+    if(tree.id===ROAM_TREE_ID && n.branch!=='trunk' && n.branch!==progress?.roam?.route)continue;
     if(tree.id===MOLIAN_TREE_ID && n.branch!=='trunk' && n.branch!==progress?.molian?.route) continue;
     if(tree.id===MIEFA_TREE_ID && n.branch!=='trunk' && n.branch!==progress?.miefa?.route) continue;
     const g = n.grants?.skill?.name || n.grants?.trait?.name;              // 只看带技能/天赋的招牌大节点

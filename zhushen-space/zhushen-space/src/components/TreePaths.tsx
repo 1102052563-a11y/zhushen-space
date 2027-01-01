@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { nodeCostFor, nodeMaxRank } from '../systems/skillTree';
 import { MIEFA_TREE_ID } from '../systems/miefaTree';
+import { ROAM_TREE_ID } from '../systems/roam';
 import { MOLIAN_TREE_ID } from '../systems/molian';
 import { useSkillTree } from '../store/skillTreeStore';
 import { treeRoutes, placeRoutes, precedingNodes, ROUTE_STEP } from '../systems/treeRoutes';
@@ -49,7 +50,7 @@ const useViewportEffect = typeof window === 'undefined' ? useEffect : useLayoutE
 
 export default function TreePaths({ tree, ranks, selectedId, availableIds, expressBranches, onNodeClick, highlightConstId, craft }: TreeCanvasProps & { craft: boolean }) {
   const graph = useMemo(() => treeRoutes(tree), [tree]);
-  const account = useSkillTree(s => tree.id === MIEFA_TREE_ID || tree.id === MOLIAN_TREE_ID ? s.progress.B1 : undefined);
+  const account = useSkillTree(s => tree.id === ROAM_TREE_ID || tree.id === MIEFA_TREE_ID || tree.id === MOLIAN_TREE_ID ? s.progress.B1 : undefined);
   const [filter, setFilter] = useState<string>();
   const [focus, setFocus] = useState<string>();
   const [compact, setCompact] = useState(false);
@@ -57,7 +58,7 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
   const tabs = useRef<HTMLDivElement>(null);
   const refs = useRef(new Map<string, HTMLButtonElement>());
   const active = selectedId && !graph.common.has(selectedId) ? graph.byId.get(selectedId)?.branch : undefined;
-  const first = (tree.id === MOLIAN_TREE_ID ? account?.molian?.route : account?.miefa?.route) ?? graph.routes[0]?.id ?? '';
+  const first = (tree.id===ROAM_TREE_ID ? account?.roam?.route : tree.id === MOLIAN_TREE_ID ? account?.molian?.route : account?.miefa?.route) ?? graph.routes[0]?.id ?? '';
   const branch = filter && !graph.routes.some(b => b.id === filter) ? '' : filter ?? (compact ? active ?? first : '');
   const layout = useMemo(() => placeRoutes(graph, branch), [graph, branch]);
   const trail = precedingNodes(graph, focus ?? selectedId);

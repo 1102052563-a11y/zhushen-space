@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSkillTree, type NodeGrants } from '../store/skillTreeStore';
+import { ROAM_TREE_ID } from '../systems/roam';
 import { MOLIAN_TREE_ID } from '../systems/molian';
 import { MIEFA_TREE_ID } from '../systems/miefaTree';
 import { useVisibleSkillTrees } from './useVisibleSkillTrees';
@@ -41,9 +42,9 @@ export default function SkillTreeManager() {
   const b1Skills = useCharacters((s) => s.characters['B1']?.skills ?? []);   // 主角技能栏（供节点「从主角技能选」）
   const b1Traits = useCharacters((s) => s.characters['B1']?.traits ?? []);   // 主角天赋栏
   const st = useSkillTree.getState();
-  const treeList = Object.values(trees);
+  const treeList = Object.values(trees).filter(t=>t.id!==ROAM_TREE_ID);
 
-  const [editId, setEditId] = useState<string | undefined>(activeId && trees[activeId] ? activeId : treeList[0]?.id);
+  const [editId, setEditId] = useState<string | undefined>(activeId && activeId!==ROAM_TREE_ID && trees[activeId] ? activeId : treeList[0]?.id);
   const tree = editId ? trees[editId] : undefined;
   const [selId, setSelId] = useState<string | undefined>(undefined);
   const [connectMode, setConnectMode] = useState(false);
@@ -222,10 +223,11 @@ export default function SkillTreeManager() {
         setValid({ errors: v.errors, warnings: v.warnings }); flash('生成的树有误：' + v.errors[0]); return;
       }
       const t = autoLayout(v.tree);
+      if (t.id===ROAM_TREE_ID) throw new Error('漫游猎人使用内置编号，请在技能树中试走。');
       if (t.id === MOLIAN_TREE_ID) throw new Error('魔镰传承使用内置编号，请在技能树界面选择主修。');
       st.upsertTree(t); setEditId(t.id); setSelId(undefined); setPickIds(new Set());
       // 同名自建树只保存模板。生成或浏览不能替玩家选定魔镰。
-      if (prof !== '魔镰' && t.profession !== '魔镰' && t.id !== MIEFA_TREE_ID) st.setActiveTree('B1', t.id);
+      if (prof !== '漫游猎人' && t.profession !== '漫游猎人' && prof !== '魔镰' && t.profession !== '魔镰' && t.id !== MIEFA_TREE_ID) st.setActiveTree('B1', t.id);
       const activated = useSkillTree.getState().progress.B1?.activeTreeId === t.id;
       const filled = t.nodes.filter((n) => n.grants?.skill || n.grants?.trait).length;
       const missing = skillNodes.length - mergedCnt;

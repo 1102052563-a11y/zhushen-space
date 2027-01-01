@@ -43,6 +43,7 @@ export interface CharMemory {
    技能（对齐 fanren-remake addSkill schema）
 ════════════════════════════════════════════ */
 export interface Skill {
+  roamGrant?: string;
   molianGrant?: string; // 只标识魔镰树实际授予的卡片，外部同名技能没有此标识
   duelRules?: Rule[];   // 用户单独确认的演练规则，保留技能原文和原有标签
   id: string;             // "S_B1_01"
@@ -90,6 +91,7 @@ export interface Skill {
    仍需正文明确觉醒/获得证据才新增，同名只更新不重复。
 ════════════════════════════════════════════ */
 export interface Talent {
+  roamGrant?: string;
   molianGrant?: string;
   duelRules?: Rule[];
   name: string;       // 天赋名（唯一标识），如「剑术天赋」「力量之心」

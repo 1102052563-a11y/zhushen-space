@@ -1,0 +1,57 @@
+.path-banner .rh-entry button{color:#a7e6cd;border-color:#4b857a;background:#132e30}
+dialog.roam-desk{
+  --rh-ink:#e0ebe8;--rh-muted:#a8bbb9;--rh-line:#344d52;--rh-sea:#93e1c3;
+  color:var(--rh-ink);background:#0f1c24;border:1px solid #52746f;border-radius:16px;
+  width:min(930px,96vw);height:min(820px,92dvh);max-width:100%;max-height:100%;
+  padding:0;margin:auto;box-shadow:0 28px 90px #030c13b0;overflow:hidden;
+  font:14px/1.7 "Microsoft YaHei","PingFang SC",sans-serif;color-scheme:dark;
+}
+.roam-desk[open]{display:flex;flex-direction:column}
+.roam-desk::backdrop{background:#03090fd4;backdrop-filter:blur(4px)}
+.roam-desk :where(*, *::before, *::after){box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
+.roam-desk>header,.roam-desk>footer{display:flex;align-items:center;gap:14px;padding:15px 23px;border-bottom:1px solid var(--rh-line)}
+.roam-desk>header{background:linear-gradient(110deg,#1b383c,#10202b 84%)}
+.roam-desk>header svg{color:var(--rh-sea);flex:none}
+.roam-desk>header button,.roam-desk>footer button{margin-left:auto;flex:none}
+.roam-desk>main{flex:1 1 0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:20px 22px 32px}
+.roam-desk>nav{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;padding:10px 20px;border-bottom:1px solid var(--rh-line)}
+.roam-desk>footer{border-top:1px solid var(--rh-line);color:var(--rh-sea);background:#183239}
+.roam-desk>footer span{max-height:18dvh;overflow:auto}
+.roam-desk :is(fieldset,p,h2,h3,h4){margin:0;padding:0;border:none}
+.roam-desk h2{font:600 23px/1.4 "Microsoft YaHei",sans-serif;letter-spacing:3px}
+.roam-desk h3{font-size:17px;font-weight:600;color:#e6d4aa}
+.roam-desk small,.roam-desk .rh-note{color:var(--rh-muted);font-size:13px}
+.roam-desk :is(b,strong,summary){font-weight:600;color:#bddfd4}
+.roam-desk :is(button,select,input){border:1px solid #476269;background:#1c323d;padding:7px 12px;
+  border-radius:7px;color:var(--rh-ink);font:inherit;line-height:1.5;min-height:38px;max-width:100%;white-space:normal}
+.roam-desk button{cursor:pointer;transition:background-color .14s,border-color .14s}
+.roam-desk button:enabled:hover,.roam-desk button[aria-pressed=true],.roam-desk button.rh-main{background:#205048;border-color:#6bb59f;color:#dbfff2}
+.roam-desk button.rh-main:enabled:hover{background:#286259}
+.roam-desk :focus-visible{outline:2px solid #ffc487;outline-offset:2px}
+.roam-desk :is(button,select,input):disabled{opacity:.52;cursor:not-allowed}
+.roam-desk .rh-stack{display:flex;flex-direction:column;gap:14px;min-inline-size:0}
+.roam-desk .rh-card{padding:16px 18px;border-radius:10px;border:1px solid var(--rh-line);background:#15262f}
+.roam-desk .rh-card[data-chosen=true]{background:#183539;border-color:#629985}
+.roam-desk .rh-card:not(.rh-stack)>*+*{margin-top:9px}
+.roam-desk .rh-card small{display:block}
+.roam-desk .rh-grid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.roam-desk .rh-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.roam-desk .rh-row>small{margin:0}
+.roam-desk .rh-intro{background:linear-gradient(110deg,#1b373d,#142734);border-left:3px solid #82cfae}
+.roam-desk .rh-stages{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.roam-desk .rh-stages button{font-size:13px;padding:6px 3px}
+.roam-desk .rh-stages [data-lit=true]{box-shadow:inset 0 -3px var(--rh-sea)}
+.roam-desk .rh-warn{color:#fac392}
+@media(max-width:650px){
+  dialog.roam-desk{width:100vw;height:100dvh;border-radius:0;border:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  .roam-desk>header,.roam-desk>footer{padding:10px 12px;gap:9px}
+  .roam-desk>header h2{font-size:19px}
+  .roam-desk>header svg{width:36px}
+  .roam-desk>nav{padding:8px 10px;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .roam-desk>nav button{padding:6px}
+  .roam-desk>main{padding:12px 11px 26px;scrollbar-gutter:auto}
+  .roam-desk .rh-card{padding:13px}
+  .roam-desk .rh-grid{grid-template-columns:minmax(0,1fr)}
+  .roam-desk .rh-stages{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .roam-desk :is(.rh-grid,.rh-stack,.rh-row){gap:9px}
+}

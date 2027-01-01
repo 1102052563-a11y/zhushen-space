@@ -1,4 +1,4 @@
-import { acquiredMiefa, activeMiefaTree, acquiredMolian, activeMolianTree, useSkillTree } from '../../store/skillTreeStore';
+import { acquiredRoam, acquiredMiefa, activeMiefaTree, acquiredMolian, activeMolianTree, useSkillTree } from '../../store/skillTreeStore';
 import { usePlayer, type PlayerAttrs, type PlayerProfile } from '../../store/playerStore';
 import { useItems } from '../../store/itemStore';
 import { useGame } from '../../store/gameStore';
@@ -56,6 +56,7 @@ export function buildHero() {
     '  主角档案:', '    type: object', '    check:',
     ...(acquiredMiefa() || (activeMiefaTree() && useSkillTree.getState().progress.B1?.miefa?.trial) ? ['      - 灭法试炼、青钢影、魔灵、分支、唤醒之碑、先代师承和本源仅由传承页及战斗结算。试炼通过只代表取得交付资格，禁止重复授予、扣除材料或手动转职。'] : []),
     ...(acquiredMiefa()?.route==='daomo' ? ['      - 刀魔化、临界收势与撤离只采信本人实战。第三声钟按原对象交接，不能代替玩家越线、授予清醒或在主线写入告别终章。'] : []),
+    ...(acquiredRoam() ? ['      - 漫游猎人的预判须有实际事件，确证和锚不跨战。因果武器仅临时成形。手记、师承、样本和三方交阵按面板回执叙述，禁止代选、授技、发货或重复结算。'] : []),
     ...(acquiredMolian() || (activeMolianTree() && useSkillTree.getState().progress.B1?.molian?.trial) ? ['      - 魔镰试炼仅提供交付资格。攀行录、意志黑焰、师承、练习镰、罪目认可、化身代价和本源由传承页和实际战斗结算。不可代选主修、转职、重复授技、发放装备、扣晶魄或把临时封印写成根除。'] : []),
     '      - 技能点、黄金技能点和潜能点为前端实付后的只读余额。技能树、洗点和技能升级已结算，禁止重复扣费、学习或返还。',
     '      - 开局先核对玩家创建的档案、正文和乐园提示。身份写契约者等身份，职业写已获得的职业，原职业写入园前的工作，三者不能混填。所属乐园、烙印等级、契约者编号逐项核对，编号保留前导零。开局未指定编号由乐园当场分配，确定后不得改号。字段用 replace 补入 /主角档案/字段名。',

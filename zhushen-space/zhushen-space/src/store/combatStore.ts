@@ -184,6 +184,7 @@ export interface RaidProgress {
 export interface RaidEncounter { encId: string; kind: EncounterKind; dungeonId?: string }
 
 export interface BattleState {
+  roam?: import('../systems/roamCombat').RoamFight;
   seal?: import('../systems/sealCombat').SealFight;
   mechanic?: import('../systems/mechanicCombat').MechanicFight;
   alchemy?: import('../systems/alchemyCombat').AlchemyFight;
@@ -350,7 +351,7 @@ export const useCombat = create<CombatState>()(
         battle: { ...s.battle, log: [...s.battle.log, { ...entry, id: newLogId(), timestamp: Date.now() }] },
       })),
       endBattle: (victor, reason) => set((s) => ({
-        battle: { ...s.battle, active: false, stage: 'ended', victor, endReason: reason },
+        battle: { ...s.battle, ...(s.battle.roam&&{roam:undefined}), active: false, stage: 'ended', victor, endReason: reason },
         undoSnapshot: null,
       })),
       exitCombat: () => set({

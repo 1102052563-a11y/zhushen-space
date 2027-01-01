@@ -29,6 +29,10 @@ import {
 } from '../systems/miefaTree';
 import { useCombat } from './combatStore';
 import { daomoTreeDelta, planDaomoTransfer, preserveHiddenTree, type Preview } from '../systems/daomoTransfer';
+import { ROAM_TREE_ID, newRoam, roamStage, type RoamState } from '../systems/roam';
+import { buildRoamTree, roamGate } from '../systems/roamTree';
+import { syncRoamLoadout, type RoamArchive } from '../systems/roamLoadout';
+import { useMp } from './multiplayerStore';
 import { MOLIAN_TREE_ID, newMolian, type MolianRoute, type MolianState } from '../systems/molian';
 import { buildMolianTree, molianAfterRank, molianGate } from '../systems/molianTree';
 import { allowedWeapon } from '../systems/molianHeritage';
@@ -42,6 +46,7 @@ export function playerTreeAttrBonus(charId = 'B1'): AttrDelta {
   const tree = p?.activeTreeId ? s.trees[p.activeTreeId] : undefined;
   const inherited = acquiredMiefa(charId);
   if (tree?.id === MIEFA_TREE_ID && !inherited) return {};
+  if (tree?.id===ROAM_TREE_ID && !acquiredRoam(charId)) return {};
   if (tree?.id===MOLIAN_TREE_ID && !acquiredMolian(charId)) return {};
   // 存在未确认的重复旧编号时，仅原生效树保留其原有属性，不能跨树激活。
   const legacy = tree && p.legacyTreeId === tree.id ? p.pendingLegacy : undefined;
@@ -64,6 +69,7 @@ export function playerGrowthSummary(charId = 'B1', level = 1, tier?: string): st
   const prog = s.progress[charId];
   const tree = prog?.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
   if (!tree || (tree.id === MIEFA_TREE_ID && !acquiredMiefa(charId))) return '';
+  if (tree.id===ROAM_TREE_ID && !acquiredRoam(charId)) return '';
   if (tree.id===MOLIAN_TREE_ID && !acquiredMolian(charId)) return '';
   const ch = useCharacters.getState().characters['B1'];
   const expressBranches = expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits));
@@ -133,7 +139,7 @@ export interface TreeDef {
   userEdited?: boolean;    // 玩家改过这棵树（改名/改节点…）→ 内置树版本升级时的 re-seed 不再覆盖它（保住玩家对内置树的编辑，治"改完没保存/被还原"）
 }
 
-export interface GrantedRef { kind: 'skill' | 'trait'; name: string; nodeId?: string; skillId?: string; traitAddedAt?: number; miefaOnly?:string; molianOnly?:string }
+export interface GrantedRef { kind: 'skill' | 'trait'; name: string; nodeId?: string; skillId?: string; traitAddedAt?: number; miefaOnly?:string; molianOnly?:string; roamOnly?:string }
 
 export interface CharTreeProgress extends TreeAccount {
   /** 职业档案和旧档认领凭据归角色，切换主修不改变这些记录。 */
@@ -141,6 +147,8 @@ export interface CharTreeProgress extends TreeAccount {
   miefaCarry?: Record<string,MiefaReview>;
   miefaArchive?: MiefaArchive;
   daomoPast?: { route:string; page:TreePage; cards:MiefaArchive; credit:Record<string,number[]> };
+  roam?: RoamState;
+  roamArchive?: RoamArchive;
   molian?: MolianState;
   molianArchive?: MolianArchive;
   activeTreeId?: string;
@@ -190,6 +198,7 @@ export function migrateSkillTreeProgress(raw: CharTreeProgress, trees: Record<st
   if(loading && p.miefa?.route && p.miefa.route!=='daomo' && p.miefa.daomoLegacy===undefined)
     p={...p,miefa:{...p.miefa,daomoLegacy:!p.daomoPast}};
   if(p.target && !visibleGrowthTarget(p) && p.activeTreeId===MIEFA_TREE_ID) p={...p,target:undefined};
+  if (p.activeTreeId===ROAM_TREE_ID && (charId!=='B1'||!p.roam?.enrolled||!p.roam.eligible)) return selectPage(p);
   if (p.activeTreeId===MOLIAN_TREE_ID && (charId!=='B1'||!p.molian)) return selectPage(p);
   // 旧版只浏览过五脉的空白档没有选择过四道传承，不能替玩家开启新主修。
   if (p.activeTreeId === MIEFA_LEGACY_ID && !miefaHasLegacy(p)) return selectPage(p);
@@ -221,6 +230,43 @@ export function acquiredMiefa(charId = 'B1') {
   if (!activeMiefaTree(charId)) return;
   const p = useSkillTree.getState().progress[charId];
   if (p?.miefa?.eligible && p.miefa.nodes.includes('A0') && p.ranks?.A0 > 0) return p.miefa;
+}
+
+export function activeRoamTree(charId='B1') {
+  const p=useSkillTree.getState().progress[charId];
+  return charId==='B1' && p?.activeTreeId===ROAM_TREE_ID && !!p.roam?.enrolled && p.roam.eligible;
+}
+export function acquiredRoam(charId='B1'):RoamState|undefined {
+  if(!activeRoamTree(charId)) return;
+  const p=useSkillTree.getState().progress[charId];
+  if(p.ranks?.['roam.A0']>0 && p.roam?.nodes.includes('A0'))return p.roam;
+}
+function roamBlocked(){
+  return useCombat.getState().battle.active || ['connecting','connected'].includes(useMp.getState().status);
+}
+function refreshRoamPage(p:CharTreeProgress, tree?:TreeDef) {
+  if(!p.roam)return p;
+  const m={...p.roam,revision:p.roam.revision+1};
+  if(tree) {
+    m.nodes=tree.nodes.filter(n=>p.ranks[n.id]>0 && (n.branch==='trunk'||n.branch===m.route)).map(n=>n.id.slice(5));
+    m.stage=roamStage(m);
+  }
+  const original=useCharacters.getState().characters.B1;
+  const {page,actor}=syncRoamLoadout({...p,roam:m},tree,original);
+  if(actor && actor!==original)useCharacters.setState(s=>({characters:{...s.characters,B1:actor}}));
+  return page;
+}
+// 使用实付页重建当前可用节点。换道时旧路的节点、实付与星核仍留在原位。
+export function writeRoam(next:RoamState) {
+  const s=useSkillTree.getState(), current=s.progress.B1, tree=s.trees[ROAM_TREE_ID];
+  const old=current?.roam;
+  if(!tree||!old||!activeRoamTree()||old.revision!==next.revision||!next.enrolled||!next.eligible)return false;
+  if(old.route!==next.route && (old.busy||roamBlocked()))return false;
+  const page=old.route!==next.route || old.stage!==roamStage(next)
+    ?refreshRoamPage({...current,roam:next},tree)
+    :{...current,roam:{...next,stage:old.stage,nodes:old.nodes,revision:old.revision+1}};
+  useSkillTree.setState({progress:indexProgress(s.progress,{...s.progress,B1:page},s.trees)});
+  return true;
 }
 
 export function activeMolianTree(charId='B1') {
@@ -432,10 +478,11 @@ function buildMiefaStar() {
 }
 const LEGACY_MIEFA: TreeDef = autoLayout(validateTree(buildMiefaStar()).tree);
 const BUILTIN_MIEFA: TreeDef = autoLayout(validateTree(buildMiefaTree()).tree);
+const BUILTIN_ROAM: TreeDef = autoLayout(validateTree(buildRoamTree()).tree);
 const BUILTIN_MOLIAN: TreeDef = autoLayout(validateTree(buildMolianTree()).tree);
 
 /* 所有内置星图：纳入初始 trees + 老存档 merge 升级 */
-const BUILTIN_TREES: TreeDef[] = [BUILTIN_JIANSHI, BUILTIN_MIEFA, LEGACY_MIEFA, BUILTIN_MOLIAN];
+const BUILTIN_TREES: TreeDef[] = [BUILTIN_JIANSHI, BUILTIN_MIEFA, LEGACY_MIEFA, BUILTIN_MOLIAN, BUILTIN_ROAM];
 
 // 把旧能力关联到新树时，首笔费用为零。技能本身、旧树进度和实际支出仍归原记录。
 export function daomoTreeMergePreview(tree:TreeDef):Preview|undefined {
@@ -554,6 +601,8 @@ function missingMiefaWeapon(p:CharTreeProgress, trees:Record<string,TreeDef>, ch
 function canEmbed(tree:TreeDef|undefined, p:CharTreeProgress, id:string, core?:import('../systems/skillTree').SocketCore) {
   const slot = tree?.nodes.find(n => n.id === id && n.socket);
   if (!tree || !slot) return false;
+  if(tree.id===ROAM_TREE_ID)return !!p.ranks['roam.A0'] && !roamBlocked() && !roamGate(slot,p.roam) &&
+    slot.prereqs.every(parent=>nodeRank(p,parent)>0);
   if(tree.id===MOLIAN_TREE_ID)return !!p.ranks.A0 && !useCombat.getState().battle.active && !molianGate(slot,p.molian) &&
     slot.prereqs.every(parent=>nodeRank(p,parent)>0);
   if (tree.id === MIEFA_LEGACY_ID) return miefaHasLegacy(p) && !p.miefa?.nodes.includes('A0');
@@ -575,6 +624,7 @@ interface SkillTreeState {
   // 模板管理
   upsertTree: (tree: TreeDef) => void;
   removeTree: (id: string) => void;
+  enrollRoam: (expected: CharTreeProgress | undefined, choice:'守门'|'收线'|'护身') => boolean;
   setActiveTree: (charId: string, treeId: string) => void;
   resolveLegacy: (charId: string, treeId: string) => boolean;
 
@@ -633,6 +683,11 @@ export const useSkillTree = create<SkillTreeState>()(
       const set = (update: (s: SkillTreeState) => Partial<SkillTreeState>) => write(s => {
         const next = update(s);
         const p=next.progress?.B1;
+        if(p?.activeTreeId===ROAM_TREE_ID && p.roam?.enrolled &&
+          (s.progress.B1?.activeTreeId!==ROAM_TREE_ID || p.ranks!==s.progress.B1.ranks ||
+           p.constellationsGranted!==s.progress.B1.constellationsGranted)) {
+          next.progress={...next.progress,B1:refreshRoamPage(p,s.trees[ROAM_TREE_ID])};
+        }
         if(p?.activeTreeId===MOLIAN_TREE_ID && p.ranks.A0 && p.molian?.eligible &&
            (p.ranks!==s.progress.B1?.ranks || p.constellationsGranted!==s.progress.B1?.constellationsGranted)) {
           next.progress={...next.progress,B1:refreshMolianPage(p,s.trees[MOLIAN_TREE_ID])};
@@ -643,6 +698,7 @@ export const useSkillTree = create<SkillTreeState>()(
       const changePage = (charId:string, p:CharTreeProgress, treeId?:string) => {
         let after=selectPage(p,treeId);
         if(charId!=='B1')return after;
+        if(p.activeTreeId===ROAM_TREE_ID) after=refreshRoamPage(after);
         if(p.activeTreeId===MOLIAN_TREE_ID) after=refreshMolianPage(after,undefined);
         if(p.activeTreeId===MIEFA_TREE_ID || treeId===MIEFA_TREE_ID) {
           const original=useCharacters.getState().characters.B1;
@@ -657,9 +713,10 @@ export const useSkillTree = create<SkillTreeState>()(
       trees: Object.fromEntries(BUILTIN_TREES.map((t) => [t.id, t])),
       progress: {},
 
-      upsertTree: (tree) => set((s) => ({ trees: { ...s.trees, [tree.id]: preserveHiddenTree(s.trees[tree.id],tree,s.progress.B1?.miefa) } })),
+      upsertTree: (tree) => tree.id===ROAM_TREE_ID?undefined:set((s) => ({ trees: { ...s.trees, [tree.id]: preserveHiddenTree(s.trees[tree.id],tree,s.progress.B1?.miefa) } })),
 
       removeTree: (id) => runStateTransaction('删除技能树', () => set((s) => {
+        if(id===ROAM_TREE_ID)return s;
         if(id===MOLIAN_TREE_ID && useCombat.getState().battle.active)return s;
         const trees = { ...s.trees }; delete trees[id];
         // 谁在用这棵树就解绑
@@ -670,9 +727,22 @@ export const useSkillTree = create<SkillTreeState>()(
         return { trees, progress };
       })),
 
+      // 入门判断只在技能树本地预演。确认和免费初醒一起提交，失败不改变原主修。
+      enrollRoam: (expected,choice) => runStateTransaction('技能树学习',()=>{
+        const s=get();
+        if(roamBlocked() || s.progress.B1!==expected || !s.trees[ROAM_TREE_ID] ||
+           !['守门','收线','护身'].includes(choice) || activeRoamTree())return false;
+        const p=migrateSkillTreeProgress(expected??newProgress(),s.trees);
+        const roam=p.roam?.enrolled?p.roam:{...newRoam(),eligible:true,enrolled:true,done:['intro.'+choice]};
+        set(st=>({progress:{...st.progress,B1:changePage('B1',{...p,roam},ROAM_TREE_ID)}}));
+        if(!acquiredRoam()&&!get().rankUpNode('B1','roam.A0'))throw Error('未能点亮踏线，已保留原主修');
+        if(!acquiredRoam())throw Error('漫游猎人登记失败，请重试');
+        return true;
+      }),
       setActiveTree: (charId, treeId) => runStateTransaction('切换主修', () => set(s => {
         if (!Object.hasOwn(s.trees, treeId)) return s;
         const p = migrateSkillTreeProgress(s.progress[charId] ?? newProgress(), s.trees, charId);
+        if(treeId===ROAM_TREE_ID || (p.activeTreeId===ROAM_TREE_ID && (p.roam?.busy||roamBlocked())))return s;
         if(treeId===MOLIAN_TREE_ID && charId!=='B1')return s;
         if((treeId===MOLIAN_TREE_ID||p.activeTreeId===MOLIAN_TREE_ID||treeId===MIEFA_TREE_ID||p.activeTreeId===MIEFA_TREE_ID)&&useCombat.getState().battle.active)return s;
         if (treeId === MIEFA_LEGACY_ID && !miefaHasLegacy(p)) return s;
@@ -680,6 +750,7 @@ export const useSkillTree = create<SkillTreeState>()(
         return { progress: { ...s.progress, [charId]: changePage(charId,p,treeId) } };
       })),
       resolveLegacy: (charId, treeId) => {
+        if(treeId===ROAM_TREE_ID)return false;
         const s = get(), next = resolvePage(s.progress[charId], s.trees[treeId]);
         if (!next) return false;
         set(() => ({ progress: { ...s.progress, [charId]: next } }));
@@ -687,6 +758,7 @@ export const useSkillTree = create<SkillTreeState>()(
       },
 
       addNode: (treeId, node) => {
+        if(treeId===ROAM_TREE_ID)return undefined;
         const id = `N_${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
         let added = false;
         set((s) => {
@@ -704,18 +776,21 @@ export const useSkillTree = create<SkillTreeState>()(
       },
 
       updateNode: (treeId, nodeId, patch) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const nodes = t.nodes.map((n) => n.id === nodeId ? { ...n, ...patch, id: n.id } : n);
         return { trees: { ...s.trees, [treeId]: { ...t, nodes, userEdited: true } } };
       }),
 
       moveNode: (treeId, nodeId, x, y) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const nodes = t.nodes.map((n) => n.id === nodeId ? { ...n, x, y } : n);
         return { trees: { ...s.trees, [treeId]: { ...t, nodes, userEdited: true } } };
       }),
 
       removeNode: (treeId, nodeId) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const nodes = t.nodes.filter((n) => n.id !== nodeId)
           .map((n) => n.prereqs.includes(nodeId) ? { ...n, prereqs: n.prereqs.filter((p) => p !== nodeId) } : n);
@@ -723,6 +798,7 @@ export const useSkillTree = create<SkillTreeState>()(
       }),
 
       addEdge: (treeId, srcId, dstId) => {
+        if(treeId===ROAM_TREE_ID)return false;
         let ok = false;
         set((s) => {
           const t = s.trees[treeId]; if (!t || srcId === dstId) return s;
@@ -737,12 +813,14 @@ export const useSkillTree = create<SkillTreeState>()(
       },
 
       removeEdge: (treeId, srcId, dstId) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const nodes = t.nodes.map((n) => n.id === dstId ? { ...n, prereqs: n.prereqs.filter((p) => p !== srcId) } : n);
         return { trees: { ...s.trees, [treeId]: { ...t, nodes, userEdited: true } } };
       }),
 
       addBranch: (treeId, name) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const id = `br_${Date.now().toString(36)}`;
         const color = DEFAULT_BRANCH_COLORS[t.branches.length % DEFAULT_BRANCH_COLORS.length];
@@ -750,12 +828,14 @@ export const useSkillTree = create<SkillTreeState>()(
       }),
 
       updateBranch: (treeId, branchId, patch) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const branches = t.branches.map((b) => b.id === branchId ? { ...b, ...patch, id: b.id } : b);
         return { trees: { ...s.trees, [treeId]: { ...t, branches, userEdited: true } } };
       }),
 
       removeBranch: (treeId, branchId) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const branches = t.branches.filter((b) => b.id !== branchId);
         const fallback = branches[0]?.id ?? '';
@@ -764,6 +844,7 @@ export const useSkillTree = create<SkillTreeState>()(
       }),
 
       updateTreeMeta: (treeId, patch) => {
+        if(treeId===ROAM_TREE_ID)return undefined;
         set((s) => {
           const t = s.trees[treeId]; if (!t) return s;
           return { trees: { ...s.trees, [treeId]: { ...t, ...patch, userEdited: true } } };
@@ -773,6 +854,7 @@ export const useSkillTree = create<SkillTreeState>()(
       // 「每个节点可点几次(豆子数)」：n≥1 统一生效；n≤0 恢复默认(按节点自带 maxRank/默认 3)。
       // 调低后已超上限的点数就地削平：小节点(星点)按 rank×cost 退回潜能点，大节点同洗点规矩只削平不退（技能/天赋保留）。
       setMaxRankOverride: (treeId, n) => runStateTransaction('技能树洗点', () => {
+        if(treeId===ROAM_TREE_ID && (roamBlocked() || ![0,1].includes(n)))return {refund:0,clamped:0};
         if(treeId===MOLIAN_TREE_ID && useCombat.getState().battle.active)return {refund:0,clamped:0};
         const ov = Math.floor(Number(n) || 0);
         const val = ov >= 1 ? Math.min(99, ov) : undefined;
@@ -807,14 +889,17 @@ export const useSkillTree = create<SkillTreeState>()(
       }),
 
       addConstellation: (treeId, c) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         return { trees: { ...s.trees, [treeId]: { ...t, constellations: [...(t.constellations ?? []), c], userEdited: true } } };
       }),
       removeConstellation: (treeId, cstId) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         return { trees: { ...s.trees, [treeId]: { ...t, constellations: (t.constellations ?? []).filter((c) => c.id !== cstId), userEdited: true } } };
       }),
       updateConstellation: (treeId, cstId, patch) => set((s) => {
+        if(treeId===ROAM_TREE_ID)return s;
         const t = s.trees[treeId]; if (!t) return s;
         const constellations = (t.constellations ?? []).map((c) => c.id === cstId ? { ...c, ...patch, id: c.id } : c);
         return { trees: { ...s.trees, [treeId]: { ...t, constellations, userEdited: true } } };
@@ -833,6 +918,8 @@ export const useSkillTree = create<SkillTreeState>()(
         const profile = usePlayer.getState().profile;
         const ch = useCharacters.getState().characters[charId];
         const miefa = tree.id === MIEFA_TREE_ID;
+        const roam=tree.id===ROAM_TREE_ID;
+        if(roam && (!activeRoamTree(charId)||roamBlocked()))return false;
         const molian=tree.id===MOLIAN_TREE_ID;
         if(molian&&(!activeMolianTree(charId)||useCombat.getState().battle.active||missingMolianWeapon(prog.molian)))return false;
         if (miefa) {
@@ -873,7 +960,7 @@ export const useSkillTree = create<SkillTreeState>()(
         }
         // 仅 rank 0→1 时灌一次 grants（技能/天赋）；属性走 treeAttrDelta，不再合成天赋
         const refs: GrantedRef[] = [...prog.grantedRefs];
-        if (wasRank === 0 && !molian) {
+        if (wasRank === 0 && !molian && !roam) {
           if (node.grants?.skill) {
             const name = (miefa && prog.miefaCarry?.[nodeId]?.name) || node.grants.skill.name || node.name;
             const fresh = !ch?.skills.some(v => nameEq(v.name, name));
@@ -935,6 +1022,7 @@ export const useSkillTree = create<SkillTreeState>()(
         const node = tree.nodes.find((n) => n.id === nodeId); if (!node) return false;
         const base = nodeEffectiveGrant(prog, node, charId);
         if(tree.id===MIEFA_TREE_ID && useCombat.getState().battle.active)return false;
+        if(tree.id===ROAM_TREE_ID)return false;
         if(tree.id===MOLIAN_TREE_ID && (useCombat.getState().battle.active||
           !isBigNode(node)||node.id==='A0'||upd.trait||!upd.skill||
           !ch?.skills.some(sk=>sk.molianGrant==='skill.'+nodeId)))return false;
@@ -996,6 +1084,10 @@ export const useSkillTree = create<SkillTreeState>()(
         if (!newlyDone.length) return;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         for (const c of newlyDone) {
+          if(tree.id===ROAM_TREE_ID) {
+            if(acquiredRoam(charId)&&c.nodeIds.every(id=>prog.roam?.nodes.includes(id.slice(5))))granted.add(c.id);
+            continue;
+          }
           if(tree.id===MOLIAN_TREE_ID) {
             if(acquiredMolian(charId)&&c.nodeIds.every(id=>prog.molian?.nodes.includes(id)))granted.add(c.id);
             continue;
@@ -1030,6 +1122,7 @@ export const useSkillTree = create<SkillTreeState>()(
         if (reward.skill && miefaSkillBlock(acquiredMiefa(charId),reward.skill,recordedLevel(reward.skill.level))) return false;
         const ch = useCharacters.getState().characters[charId];
         const cst = (tree.constellations ?? []).find((c) => c.id === cstId); if (!cst) return false;
+        if(tree.id===ROAM_TREE_ID)return false;
         if(tree.id===MOLIAN_TREE_ID && (!acquiredMolian(charId)||useCombat.getState().battle.active||
           !prog.constellationsGranted?.includes(cstId)||reward.skill||reward.trait?.name!==cst.reward.trait?.name||
           !ch?.traits.some(t=>t.molianGrant==='trait.star.'+cstId)))return false;
@@ -1058,7 +1151,7 @@ export const useSkillTree = create<SkillTreeState>()(
         const treeId = cur.activeTreeId; const tree = treeId ? st.trees[treeId] : undefined;
         if (!tree || !treeId) return st;
         if (!canEmbed(tree,cur,socketId,core)) return st;
-        if (tree.id === MIEFA_TREE_ID || tree.id === MOLIAN_TREE_ID) {
+        if (tree.id === MIEFA_TREE_ID || tree.id === MOLIAN_TREE_ID || tree.id===ROAM_TREE_ID) {
           // 专属树星核只作用于附近微星，不借生成的终端节点越过四道资格。
           const { itemId,itemName,name,effect,ptAttr,radius } = core;
           return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...cur.sockets,
@@ -1120,12 +1213,14 @@ export const useSkillTree = create<SkillTreeState>()(
       // 拆卸星核：关掉其加成(active=false)，但**保留脉络链与已点点数**——同一件物品重新装回即复用，新物品才替换。
       detachSocket: (charId, socketId) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
+        if(cur.activeTreeId===ROAM_TREE_ID && roamBlocked())return st;
         const core = cur.sockets?.[socketId]; if (!core) return st;
         return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...(cur.sockets ?? {}), [socketId]: { ...core, active: false } } } } };
       }),
       // 重新装回同一件物品：直接复活(无 API、保留原链)。
       reactivateSocket: (charId, socketId) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
+        if(cur.activeTreeId===ROAM_TREE_ID && roamBlocked())return st;
         const core = cur.sockets?.[socketId]; if (!core) return st;
         if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId,core)) return st;
         return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...(cur.sockets ?? {}), [socketId]: { ...core, active: true } } } } };
@@ -1142,6 +1237,7 @@ export const useSkillTree = create<SkillTreeState>()(
         const s = get();
         const prog = s.progress[charId]; if (!prog) return 0;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return 0;
+        if(tree.id===ROAM_TREE_ID && roamBlocked())return 0;
         if((tree.id===MOLIAN_TREE_ID||tree.id===MIEFA_TREE_ID)&&useCombat.getState().battle.active)return 0;
         const refund = respecMinorPoints(tree, prog);
         if (!Number.isSafeInteger(refund) || refund <= 0) return 0;
@@ -1151,7 +1247,7 @@ export const useSkillTree = create<SkillTreeState>()(
         useItems.getState().adjustCurrency('乐园币', -cost, '技能树·洗点', true);
         const ranks = { ...prog.ranks }, minorPaid = { ...prog.minorPaid }, paid = { ...prog.paid };
         for (const n of tree.nodes) {
-          if (isBigNode(n)) continue;
+          if (isBigNode(n)||n.id==='roam.A0') continue;
           delete ranks[n.id];
           delete minorPaid[n.id];
           delete paid[n.id];
@@ -1196,6 +1292,8 @@ export const useSkillTree = create<SkillTreeState>()(
         const p = (persisted ?? {}) as Partial<Pick<SkillTreeState, 'trees' | 'progress'>>;
         // 即使旧持久化对象先列出五脉，按职业查找也要优先命中新树。
         const trees: Record<string, TreeDef> = { [BUILTIN_JIANSHI.id]:BUILTIN_JIANSHI, [MIEFA_TREE_ID]:BUILTIN_MIEFA, [MOLIAN_TREE_ID]:BUILTIN_MOLIAN, ...(p.trees ?? {}) };
+        const roamLimit=trees[ROAM_TREE_ID]?.maxRankOverride;
+        trees[ROAM_TREE_ID]=roamLimit===1?{...BUILTIN_ROAM,maxRankOverride:1}:BUILTIN_ROAM;
         trees[MIEFA_TREE_ID]=upgradeMiefaDefinition(trees)[MIEFA_TREE_ID];
         for (const bt of BUILTIN_TREES) {   // 缺失则补入、旧版本则升级（保留用户自建树与解锁进度）
           const old = trees[bt.id];
