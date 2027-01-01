@@ -1,3 +1,4 @@
+import { JEWEL_PLANS } from '../systems/jewelCatalog';
 import { ENCHANT_PLANS } from '../systems/enchantCatalog';
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
@@ -26,6 +27,7 @@ import { registerTreePool } from '../systems/treePool';
 
 export interface SubProfTreeProgress extends TreeAccount {
   alchemy?: import('../systems/alchemyTypes').AlchemyState;
+  jewel?: import('../systems/jewelTypes').JewelState;
   enchant?: import('../systems/enchantTypes').EnchantState;
   smith?: import('../systems/smithCatalog').SmithState;
   activeTreeId?: string;
@@ -249,8 +251,26 @@ const enchantTree = assembleRecipeStar({
     }))
   }))
 });
+export const JEWEL_TREE='subtree_jewel_v1';
+export const JEWEL_PROF='宝石工艺';
+const jewelBranches=[
+ ['c','切磨师','选择晶向，留下刻痕和另一种用途','认晶向','留腰线','分光','调晶脂','复刻切面'],
+ ['s','催化师','预判合成的去向，让成长石定型','试相容','定主石','认属性池','稳定母座','结晶定型'],
+ ['m','镶嵌师','保全原物，规划跨装备的装配','量孔','配护托','安全换座','排整套','校对装配图'],
+];
+const jewelTree = assembleRecipeStar({
+ id:JEWEL_TREE,profession:JEWEL_PROF,title:'宝石·千面星图',version:1,category:'制造',recipeLabel:'宝石图',
+ coreName:'识石',nodePrefix:'jw_',coreDesc:'只在副职业面板登记后开启。三脉独立，主图经宝石工坊实作验收后可用。',
+ branches:jewelBranches.map(([id,name,desc,...training],i)=>({
+  id,name,desc,training,color:DEFAULT_BRANCH_COLORS[i],
+  notables:JEWEL_PLANS.filter(p=>p.id.startsWith(id)&&p.id.length===2).map(p=>({
+   name:p.name,kind:p.tier===4?'capstone':p.tier>=2?'major':'medium',tier:'一阶',
+   recipe:{name:p.name,tier:['新手','熟练','专家','大师','宗师'][p.tier],materials:p.materials,output:p.description,desc:p.limit}
+  }))
+ }))
+});
 const BUILTIN_TREES: TreeDef[] = [
-  BUILTIN_ALCHEMY, BUILTIN_FORGE, autoLayout(validateTree(enchantTree).tree),
+  BUILTIN_ALCHEMY, BUILTIN_FORGE, autoLayout(validateTree(enchantTree).tree), autoLayout(validateTree(jewelTree).tree),
   techniqueTree('medicine', '医术', '医疗', [
     ['战地救护',
       ['伤势观察', '战地包扎', '能接触受伤目标，备有可用的绷带或急救包', '尝试稳定目标的轻度外伤，耗材和伤势按救护结果变化，无法复原断肢。'],
@@ -461,6 +481,9 @@ export const useSubProfTree = create<SubProfTreeState>()(
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
         if (!tree) return false;
+        const jw=tree.id===JEWEL_TREE;
+        if (jw && (charId!=='B1'||prog.jewel?.version!==1||prog.jewel.pause||
+          !useCharacters.getState().characters.B1?.subProfessions?.some(j=>sameProf(j.name,JEWEL_PROF)))) return false;
         const et=tree.id===ENCHANT_TREE;
         if(et && (charId!=='B1'||prog.enchant?.version!==1||prog.enchant.pause||!useCharacters.getState().characters.B1?.subProfessions?.some(j=>sameProf(j.name,'附魔'))))return false;
         const profile = usePlayer.getState().profile;
@@ -473,16 +496,16 @@ export const useSubProfTree = create<SubProfTreeState>()(
 
         const rec = node.grants?.recipe;
         // 配方节点 rank≥1 的「再投点=质变」走 applyRecipeUpgrade（要调 AI），rankUpNode 不处理，交回面板
-        const design=et&&rec ? ENCHANT_PLANS.find(p=>p.name===rec.name&&p.id.length===2) : undefined;
-        if(et&&rec&&!design)return false;
-        if ((!et && rec?.name && wasRank >= 1) || !Number.isSafeInteger(paid) || paid < 0) return false;
+        const design=(et||jw)&&rec ? (jw?JEWEL_PLANS:ENCHANT_PLANS).find(p=>p.name===rec.name&&p.id.length===2) : undefined;
+        if((et||jw)&&rec&&!design)return false;
+        if ((!et && !jw && rec?.name && wasRank >= 1) || !Number.isSafeInteger(paid) || paid < 0) return false;
         const known = chars.characters[charId]?.subProfessions?.find(p => sameProf(p.name, tree.profession));
         const { legacy } = professionTotals(tree.profession, charId);
         const legacyMastery = legacy && !Object.keys(prog.legacyMastery ?? {}).some(n => sameProf(n, tree.profession))
           ? { ...prog.legacyMastery, [tree.profession]: legacy } : prog.legacyMastery;
-        const existing = rec?.name ? known?.recipes.filter(r => design ? r.enchantId===design.id : nameEq(r.name, rec.name)) : undefined;
+        const existing = rec?.name ? known?.recipes.filter(r => design ? (jw?r.jewelId:r.enchantId)===design.id : nameEq(r.name, rec.name)) : undefined;
         if ((existing?.length ?? 0) > 1) throw Error('同名配方无法确定，请核对后再学习');
-        if(design && !existing?.length && known?.recipes.some(r=>nameEq(r.name,design.name)&&!r.enchantId)
+        if(design && !existing?.length && known?.recipes.some(r=>nameEq(r.name,design.name)&&!(jw?r.jewelId:r.enchantId))
           && known.recipes.some(r=>nameEq(r.name,design.name+'·星图')))throw Error('同名旧图已占用，请先在图谱对照旧图');
         const recipeId = existing?.[0]?.id ?? 'RT_' + encodeURIComponent(tree.id) + ':' + encodeURIComponent(nodeId);
         if (!known) chars.addSubProfession(charId, { name: tree.profession, tier: '新手', category: tree.category, recipeLabel: tree.recipeLabel, desc: tree.title });
@@ -491,7 +514,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
           // 首次：学会该配方（进副职业面板的配方清单，绝不进技能/天赋栏）
           chars.addRecipe(charId, tree.profession, {
             id: recipeId, name: design&&known?.recipes.some(r=>nameEq(r.name,rec.name)) ? rec.name+'·星图' : rec.name, tier: rec.tier,
-            ...(design ? {enchantId:design.id}:{}),
+            ...(design ? (jw?{jewelId:design.id}:{enchantId:design.id}):{}),
             progress: design?0:LEARN_PROGRESS[node.kind] ?? 20, materials: rec.materials, output: rec.output, desc: rec.desc,
           });
         }
@@ -503,7 +526,10 @@ export const useSubProfTree = create<SubProfTreeState>()(
             progress: {
               ...st.progress,
               [charId]: { ...cur, activeTreeId: prog.activeTreeId, ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 }, spent: (cur.spent ?? 0) + paid,
-                ...(design&&cur.enchant?{enchant:{...cur.enchant,revision:cur.enchant.revision+1,
+                ...(jw&&design&&cur.jewel?{jewel:{...cur.jewel,revision:cur.jewel.revision+1,
+                  known:[...new Set([...cur.jewel.known,design.id])],
+                  flags:[...new Set([...cur.jewel.flags,'星图'+(wasRank+1)+':'+design.id])]}}:{}),
+                ...(et&&design&&cur.enchant?{enchant:{...cur.enchant,revision:cur.enchant.revision+1,
                   known:[...new Set([...cur.enchant.known,design.id])],
                   flags:[...new Set([...cur.enchant.flags,'星图'+(wasRank+1)+':'+design.id])]}}:{}),
                 paid: { ...cur.paid, [nodeId]: [...(cur.paid?.[nodeId] ?? []), paid] }, legacyMastery,
@@ -525,7 +551,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
         const s = get();
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
-        if (!tree || tree.id===ENCHANT_TREE) return false;
+        if (!tree || tree.id===ENCHANT_TREE || tree.id===JEWEL_TREE) return false;
         const profile = usePlayer.getState().profile;
         const ctx = { level: profile.level, tier: profile.tier, charId, ignoreTierGate: true };
         if (!canRankUp(tree, nodeId, prog, ctx).ok) return false;

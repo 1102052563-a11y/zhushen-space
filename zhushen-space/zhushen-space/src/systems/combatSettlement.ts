@@ -24,6 +24,7 @@ type Ref<T> = { current: T };
 import { alchemyReport } from './alchemyCombat';
 import { recordAlchemyBattle } from './alchemy';
 import { smithBattleFacts } from './smithCombat';
+import { settleJewelBattle } from './jewelCombatSettlement';
 import { settleEnchantBattle } from './enchantCombatSettlement';
 import { recordSmithBattle } from './smith';
 import { useItems } from '../store/itemStore';
@@ -84,7 +85,7 @@ export function settleRaid(state: BattleState, victor: Side | null,
 }
 
 // 数值已落地，先展示可直接发送的本地战报。AI 润色只替换同一份尚未编辑的草稿。
-function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlement, enchant:string) {
+function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlement, enchant:string, jewel:string) {
   const { postBattleReportToChannel } = ctx;
   const live = captureBackground();
   const turn = ctx.currentTurn();
@@ -120,7 +121,7 @@ function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlem
   const settledNote = `（系统：${exit}本场战斗的 HP/EP 已结算并写入面板，不要重复扣除战斗伤害或消耗。如果玩家另行要求战后治疗，才单独结算实际治疗及费用。若恢复数值，请在“状态与收益”写明主角战后恢复的 HP、EP 点数和前后值，并按本轮变量规则同步。仅包扎时说明未回血。）`;
   function update() {
     if (!live() || turn !== ctx.currentTurn() || useComposer.getState() !== owned) return;
-    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, scythe, smith, enchant&&'【附魔实录】'+enchant+'。本次耗用已结清，不得重复扣格或代为交付。', note].filter(Boolean).join('\n\n'));
+    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, scythe, smith, jewel&&'【宝石实录】'+jewel+'。已按孔位结算，勿重复扣料、加点或判定交货。', enchant&&'【附魔实录】'+enchant+'。本次耗用已结清，不得重复扣格或代为交付。', note].filter(Boolean).join('\n\n'));
     owned = useComposer.getState();
   }
   update();
@@ -159,12 +160,13 @@ export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
     return;
   }
   const vitals = combatFinalVitals(C.battle);
-  let enchant='';
+  let enchant='',jewel='';
   runStateTransaction('战斗结算', () => {
     applyCombatVitals(vitals);
     const alchemyNotes=alchemyReport(C.battle);
     if(alchemyNotes.length)recordAlchemyBattle(alchemyNotes);
     enchant=settleEnchantBattle(C.battle);
+    jewel=settleJewelBattle(C.battle);
     const smithFacts=smithBattleFacts(C.battle,useItems.getState().items);
     if(smithFacts.length)recordSmithBattle('B1',C.battle.battleId,smithFacts);
     for (const report of miefaReports(C.battle,victor)) finishMiefaBattle(report);
@@ -187,5 +189,5 @@ export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
     recordCombatTelemetry({ at: Date.now(), rounds: state.round, victor: victor ?? 'none', playerTier: state.initialState['B1']?.tier || '?', enemyTier: eTiers.join('/') || '?', reason: state.context?.reason });
   } catch {}
   settleRaid(state, victor, ctx);
-  writeReport(state, victor, ctx, enchant);
+  writeReport(state, victor, ctx, enchant,jewel);
 }

@@ -121,14 +121,14 @@ function pickDef(grade: string, rng: Rng, want?: { attr?: string; slot?: GemSlot
 }
 
 /** 用一条属性定义烘焙出一颗宝石物品（数值在此定下，镶嵌只套用）*/
-function buildGem(grade: string, def: GemDef, rng: Rng, forceSet?: GemSetDef): GeneratedGem {
+function buildGem(grade: string, def: GemDef, rng: Rng, forceSet?: GemSetDef, single = false): GeneratedGem {
   const n = gradeToNum(grade);
   const high = n >= GEM_HIGH_FROM;
   const cat = def.cat ?? '战斗';
   let stat = def.gen(n, rng);
   let secondary = false;
   // 高阶（史诗级+）**战斗类**有概率附带第二条同部位高阶战斗效果，更丰富（功能/生活类保持单一清晰效果）
-  if (high && n >= 10 && cat === '战斗' && rng() < 0.38) {
+  if (!single && high && n >= 10 && cat === '战斗' && rng() < 0.38) {
     const cand = HIGH_GEMS.filter((g) => g.attr !== def.attr && (g.slot === def.slot || g.slot === '通用' || def.slot === '通用'));
     if (cand.length) { stat += `；${pick(rng, cand).gen(n, rng)}`; secondary = true; }
   }
@@ -158,6 +158,19 @@ function buildGem(grade: string, def: GemDef, rng: Rng, forceSet?: GemSetDef): G
     },
     price: gemPrice(n, secondary, rng),
   };
+}
+
+/** 职业工单明确选择属性，不能复用商店找不到目标时的随机回退。 */
+export function exactGemPool(grade: string, slot?: GemSlotKind) {
+  if (!ITEM_GRADES.some(g => g === grade)) return [];
+  const pool = [...(isHighGem(grade) ? HIGH_GEMS : LOW_GEMS), ...UTILITY_GEMS, ...LIFE_GEMS];
+  return slot ? pool.filter(d => d.slot === slot) : pool;
+}
+
+export function exactGem(grade: string, attr: string, rng: Rng = Math.random): GeneratedGem {
+  const def = exactGemPool(grade).find(d => d.attr === attr);
+  if (!def) throw Error('目标属性在该品级不可用，请换一张工单。');
+  return buildGem(grade, def, rng, undefined, true);
 }
 
 /** 生成一颗指定品级的宝石（数值在此烘焙，之后镶嵌只套用）；want 可指定属性/部位（无匹配则走随机）*/
@@ -251,6 +264,7 @@ function gemDetails(item: NonNullable<SocketedGem['original']>) {
 /** 从背包宝石物品烘焙出镶嵌快照（数值照搬，不重算）*/
 export function gemFromItem(item: InventoryItem): SocketedGem {
   return {
+    ...(item.jewel ? { jewel: structuredClone(item.jewel) } : {}),
     gemId: item.id,
     name: item.name,
     tier: item.gradeDesc,
@@ -269,9 +283,11 @@ export function itemFromGem(g: SocketedGem): Omit<InventoryItem, 'id' | 'addedAt
       (g.slot != null && !GEM_SLOTS.includes(g.slot)) || typeof g.statText !== 'string')
     throw Error('宝石快照不完整，未能返还，请核对装备。');
   const sets = useGemSets.getState().sets;
+  if (g.jewel?.effect === 'm4') g = { ...g, statText: g.jewel.normal ?? g.statText, jewel: { ...g.jewel, face: 'normal', facet: undefined } };
   const setKey = g.set || (g.original ? undefined : setForGem(g.attr, sets));
   const setLabel = gemSetName(setKey, sets);
   return {
+    ...(g.jewel ? { jewel: structuredClone(g.jewel) } : {}),
     name: g.name, category: '宝石', gradeDesc: g.tier,
     gemSlot: g.slot ?? '通用', gemAttr: g.attr ?? g.name, gemSet: setKey || undefined, effect: g.statText,
     quantity: 1, equipped: false, tags: ['宝石', g.high ? '高阶' : '基础', ...(setLabel ? [`套装·${setLabel}`] : [])],
@@ -327,6 +343,7 @@ export function applyGemsToEffect(effect: string | undefined, gems: SocketedGem[
 /* ───── 打孔（打孔石扩孔，随孔位升价/降率，受 MAX_SOCKETS 上限约束）───── */
 
 /** 无损剥离价（按宝石品级，约等于一颗新宝石的七成）。 */
+export const mountPrice = (g: SocketedGem) => g.jewelTray === 'quick' ? 0 : g.jewelTray === 'guard' ? roundNice(150 * Math.pow(1.9, gradeToNum(g.tier)) * .3) : safeRemoveCost(g.tier);
 export const safeRemoveCost = (tier: string) => roundNice(150 * Math.pow(1.9, gradeToNum(tier)) * 0.7);
 export const SHATTER_CHANCE = 0.7;
 

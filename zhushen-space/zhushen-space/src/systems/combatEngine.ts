@@ -67,6 +67,7 @@ import {
   ENCHANT_HIT, ENCHANT_FEED, enchantImmune, acceptSupply, canFeed, enchantDefend, enchantHit, enchantKit, enchantMitigate,
   enchantPierce, enchantStart, enchantTurnEnd, payEnchant,
 } from './enchantCombat';
+import { jewelKit, jewelStart, jewelMitigate, jewelPierce } from './jewelCombat';
 export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
@@ -292,7 +293,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
       maxHp, maxEp, initHp: effectiveResource(g.hp, g.maxHp, maxHp), initEp: effectiveResource(g.mp, g.maxMp, maxEp),
       // 被动 = 技能/天赋 + 装备&镶嵌宝石的高阶战斗属性(暴击/暴伤/破甲/减伤) + 宝石套装被动（后二者此前从不生效，是"宝石效果不生效"根因）+ 装备套装被动 + 幸运暴击
-      ...smithKit(equippedFull), ...smithTags(b1kit), ...enchantKit(equippedFull),
+      ...smithKit(equippedFull), ...smithTags(b1kit), ...enchantKit(equippedFull), ...jewelKit(equippedFull),
       passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(b1kit), equipmentPassive(equippedFull)), setPassive(equippedFull)), attrs.luck),
       triggers: aggregateTriggers([...b1kit, ...equippedFull.filter(it => it.numeric?.mvu)]), ...specialKit(b1kit,equippedFull),
     };
@@ -344,9 +345,10 @@ export function assembleBattle(
   if (Object.values(blocks).some(b=>b.miefaInput||b.molianInput)) blocks={...blocks};
   const ids = Object.keys(blocks);
   const participants: Record<string, Combatant> = {};
-  if(blocks.B1?.enchantKit && (ids.some(id=>id.startsWith('MP_')) || ['connecting','connected'].includes(useMp.getState().status))){
+  if((blocks.B1?.enchantKit||blocks.B1?.jewelKit) && (ids.some(id=>id.startsWith('MP_')) || ['connecting','connected'].includes(useMp.getState().status))){
     blocks={...blocks,B1:{...blocks.B1}};
     delete blocks.B1.enchantKit;
+    delete blocks.B1.jewelKit;
   }
   const agiInitMult = bfNum(ctx.battlefieldAffixes, 'agiInitMult');   // 战场词缀：先攻敏捷贡献倍率
   const battleId = `battle_${Date.now()}`;
@@ -369,7 +371,7 @@ export function assembleBattle(
       id, side: b.side, initiative: rollInitiative(b, agiInitMult, seeded(`${battleId}|init|${id}`)),   // 先攻种子化：同局同 id 可复现
       curHp: b.initHp ?? b.maxHp, curEp: b.initEp ?? b.maxEp, curShield: 0, maxShield: 0,
       ...(!b.isTransient && !id.startsWith('MP_') ? smithStart(b,id) : {}),
-      ...(id==='B1'&&b.side==='player'&&!b.isTransient ? enchantStart(b) : {}),
+      ...(id==='B1'&&b.side==='player'&&!b.isTransient ? {...enchantStart(b),...jewelStart(b)} : {}),
       status: [], cooldowns: {},
       ...(ctx.rules ? {poise: 100, maxPoise: 100} : {}),
       ...(id==='B1' && !b.isTransient && !b.miefaInput && b.molianInput?.eligible && b.molianInput.nodes.includes('A0') &&
@@ -1194,6 +1196,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         : opts.actorId.startsWith('MP_') ? (mpCombatItems[opts.actorId] ?? [])   // 联机来宾道具：房主从注册表读
         : (useNpc.getState().npcs[opts.actorId]?.items ?? []);
       const item = inv.find((i: any) => i.id === opts.itemId) ?? inv.find((i: any) => i.name === opts.itemId);
+      if(item?.jewel)return {state,logLines:['工艺宝石需要镶嵌后才能使用。'],actorName,defeated,skipped:true};
       if(item?.enchant)return {state,logLines:['印箔与封签请在工坊装配，不能作为通用道具使用。'],actorName,defeated,skipped:true};
       if(item?.alchemy || alchemyCommand(opts.itemId)){
         if(opts.actorId!=='B1'||!opts.itemId||(!alchemyCommand(opts.itemId)&&opts.itemId!==item?.id)){
@@ -1689,14 +1692,18 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       dmg=smithStrike(actor,tc,dmg,smithMove?.move==='破盾重击',logLines);
     }
     const shieldBefore=tc.curShield;
-    const reduceHit=eligible && tc.enchant?.rune
-      ? (hp:number)=>enchantMitigate(state,tc,hp,shieldBefore,elem,logLines) : undefined;
+    const reduceHit=eligible && (tc.enchant?.rune||state.participants.B1?.jewel?.guard)
+      ? (hp:number)=>{
+          const left=tc.enchant?.rune?enchantMitigate(state,tc,hp,shieldBefore,elem,logLines):hp;
+          return jewelMitigate(state,tc,left,targetIds.length===1,logLines);
+        } : undefined;
     const crit = pipe.crit;   // 被动：暴击
     const { absorbed, lost, note } = mlMove?.execute&&dmg>0&&tc.curShield<=0
       ? {...damageHp(state,tc,dmg,opts.actorId,true),absorbed:0}
       : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce',0,eligible,reduceHit);
     if(charged)enchantHit(actor,tc,lost,absorbed,logLines);
-    const cut=initial&&eligible&&actor.enchant?.rune?enchantPierce(state,actor,tc,shieldBefore,logLines):0;
+    let cut=initial&&eligible&&actor.enchant?.rune?enchantPierce(state,actor,tc,shieldBefore,logLines):0;
+    if(initial&&eligible&&actor.jewel?.pierce)cut+=jewelPierce(state,actor,tc,absorbed,logLines);
     if(cut>0){addStat(actor,'dealt',cut);addStat(tc,'taken',cut);}
     smithAbsorb(tc,absorbed+cut,logLines);
     if(eligible){
@@ -1939,7 +1946,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant)) return ids.flatMap(id => {
+  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -1978,7 +1985,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);

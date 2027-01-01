@@ -23,6 +23,7 @@ import { ascendedName, bindsTrueName } from './forgeRules';
 import { itemCommit, itemSig } from './ledger/itemCore';
 import { buildCraftWbInjection } from './craftWorldBook';
 import { generatedCombatStat } from './combatEquipment';
+import { jewelRoughReward, protectJewelMaterial } from './jewelReward';
 import { generateGem } from './gemEngine';
 import { equipmentEffect, returnEquipmentGems } from './equipmentSettlement';
 import { materialFingerprint } from './materialStock';
@@ -107,6 +108,7 @@ function openWorkshop(regen: boolean) {
   checkLearned(C.session);
   const quote = validateAlchemy(C.session);
   const stock = validateMaterials(craftMaterials(C.session.inputs), false);
+  if ([...stock.keys()].some(protectJewelMaterial))throw Error('宝石工艺品请在宝石工坊处理，装备请先取下工艺石和托座。');
   if ([...stock.keys()].some(it => it.enchant?.rune || it.enchant?.foil || it.enchant?.seal || it.enchant?.packet)) throw Error('请先在附魔工坊卸箔、退纹。成品印箔请在附魔工坊使用。');
   if (C.session.modeId === 'inscribe' && [...stock.keys()].some(it =>
     ['武器', '防具', '饰品'].includes(it.category) && it.quantity !== 1)) {
@@ -141,9 +143,9 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
   if (smith) return { products: [smith] };
   // 炼晶在本地生成可镶嵌宝石，倾向可指定属性或部位。
   if (mode.id === 'crystal') {
-    const gem = generateGem(sess.quality.ceilingName, Math.random, craftGemWant(sess.tendency)).item;   // 倾向可指定属性/部位
+    const gem = jewelRoughReward(generateGem(sess.quality.ceilingName, Math.random, craftGemWant(sess.tendency)).item,'roughCraft');   // 倾向可指定属性/部位
     return { products: [{
-      name: gem.name, category: '宝石', gradeDesc: gem.gradeDesc, subType: gem.subType,
+      name: gem.name, category: gem.category, ...(gem.jewel?{jewelRough:gem.jewel}:{}), gradeDesc: gem.gradeDesc, subType: gem.subType,
       gemSlot: gem.gemSlot, gemAttr: gem.gemAttr, effect: gem.effect, score: gem.score,
       intro: gem.intro, appearance: gem.appearance,
     }] };
@@ -370,6 +372,7 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
     const original = useItems.getState().items.find(it => it.id === base.itemId);
     if (original?.quantity !== 1 || original.subType !== base.subType) throw Error('附魔本体已变化，请重新选取。');
   }
+  if(sess.inputs.some(x=>protectJewelMaterial(useItems.getState().items.find(i=>i.id===x.itemId))))throw Error('宝石工艺已变化，请重新核对。');
   if (sess.inputs.some(x=>{const e=useItems.getState().items.find(i=>i.id===x.itemId)?.enchant;return e?.rune||e?.foil||e?.seal||e?.packet}))throw Error('本体已附魔，请重新核对。');
   const consumed = craftMaterials(sess.inputs.filter(x => x !== base));
   const stock = validateMaterials(consumed, false);
@@ -440,6 +443,8 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
       equipSet: suitKey || undefined,   // 套装部件烘焙所属套装 key
       quantity: 1, equipped: false, tags: suitKey ? ['合成工坊', '套装'] : sess.learned ? ['合成工坊', '按图制作'] : ['合成工坊'],
       acquisition: `合成工坊·${craftMode(sess.modeId).name}`,
+      ...(sess.modeId==='crystal'&&p.jewelRough?.kind==='rough'&&p.category==='材料'
+         ? {jewel:p.jewelRough,tags:['合成工坊','宝石原料','待切割']} : {}),
       ...(alchemy ? { alchemy } : {}),
       ...forging,
     });

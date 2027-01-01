@@ -116,6 +116,7 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
     const narration = alchemical || smith || itemId===ENCHANT_FEED || itemId===ENCHANT_HIT ||
+      (st.participants.B1?.jewel?.facts.length??0)>(state.participants.B1?.jewel?.facts.length??0) ||
       (st.participants.B1?.enchant?.facts.length??0)>(state.participants.B1?.enchant?.facts.length??0) || !!actor.smith?.yieldAttack || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')
       : describeCombatAction(state, st, actorId, { kind, targetIds, weapon, skillName }, out.logLines);

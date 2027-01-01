@@ -1,5 +1,5 @@
 import { ITEM_GRADES, MAX_SOCKETS, socketsOf, useItems, type InventoryItem, type SocketedGem } from '../store/itemStore';
-import { applyGemsToEffect, drillCost, drillRate, gemEffectBlocks, gemFitsSlot, gemFromItem, itemFromGem, safeRemoveCost,
+import { applyGemsToEffect, drillCost, drillRate, gemEffectBlocks, gemFitsSlot, gemFromItem, itemFromGem, mountPrice,
   SHATTER_CHANCE, stabilizerCost, synthesizeGem, type GeneratedGem } from './gemEngine';
 import { assertEquipmentCurrent, splitEquipmentUnit } from './equipmentSettlement';
 import { addProduct, consumeMaterials, materialFingerprint, payManufacturing, type Material } from './manufacturingCommon';
@@ -21,6 +21,8 @@ export function settleGemSynthesis(gems: InventoryItem[], stabilize: boolean) {
   return runStateTransaction('宝石合成', () => {
     if (gems.length !== 3 || !gems.every(gem => gem.gradeDesc === gems[0].gradeDesc))
       throw Error('合成需要三颗同品级宝石。');
+    if (gems[0].gradeDesc===ITEM_GRADES.at(-1)) throw Error('最高品级不能再升档，未扣除宝石。');
+    if (gems.some(gem => gem.jewel)) throw Error('工艺石请改用宝石工坊的合成工单，以免误失切面和履历。');
     consumeMaterials(gems.map(gem => gemMaterial(gem)), false);
     if (stabilize) payManufacturing('乐园币', -stabilizerCost(gems[0].gradeDesc), '宝石·合成稳定剂');
     const result = synthesizeGem(gems, stabilize);
@@ -48,8 +50,17 @@ function mounted(equip: InventoryItem) {
   return gems;
 }
 
-function saveMounts(item: InventoryItem, gems: SocketedGem[]) {
+export function saveMounts(item: InventoryItem, gems: SocketedGem[]) {
   assertEquipmentCurrent(item);
+  // 配列依附于同件装备上的三枚实物。任何入口拆散时都解除，专用主石还原常态。
+  if (gems.some(g => g.jewelArray)) gems = gems.map(g => {
+    if (!g.jewelArray || g.jewelArray.units.every(uid => gems.some(x => x.jewel?.uid === uid))) return g;
+    return { ...g, jewelArray: undefined };
+  });
+  if (gems.some(g => g.jewel?.effect === 'm4' && !g.jewelArray)) gems = gems.map(g => {
+    if (g.jewel?.effect !== 'm4' || g.jewelArray) return g;
+    return { ...g, statText: g.jewel.normal ?? g.statText, jewel: { ...g.jewel, face: 'normal', facet: undefined } };
+  });
   const effect = applyGemsToEffect(item.effect, gems);
   useItems.getState().updateItem(item.id, { gems, effect });
   const current = useItems.getState().items.find(it => it.id === item.id);
@@ -78,7 +89,7 @@ export function settleGemRemoval(equip: InventoryItem, index: number, safe: bool
     const gem = gems[index];
     if (!Number.isSafeInteger(index) || !gem) throw Error('所选宝石槽位已变化，请重新选择。');
     const product = itemFromGem(gem);
-    if (safe) payManufacturing('乐园币', -safeRemoveCost(gem.tier), '宝石·无损剥离 ' + gem.name);
+    if (safe && mountPrice(gem)) payManufacturing('乐园币', -mountPrice(gem), '宝石·无损剥离 ' + gem.name);
     const unit = splitEquipmentUnit(equip);
     const shattered = !safe && rng() < SHATTER_CHANCE;
     saveMounts(unit, gems.filter((_, i) => i !== index));

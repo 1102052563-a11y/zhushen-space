@@ -5,6 +5,9 @@ import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { canDiscard, discardInventoryItem } from '../systems/inventoryActions';
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import './ForgeKit.css';
+import { JewelDesk } from './JewelDesk';
+import { JewelInfo } from './JewelInfo';
+import { jewelActive } from '../systems/jewel';
 import { EnchantDesk, EnchantInfo } from './EnchantDesk';
 import { enchantActive } from '../systems/enchant';
 import { SmithDesk } from './SmithDesk';
@@ -102,6 +105,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
     onClose();
   };
 
+  const [jw,setJw] = useState(false);
   const [enchantOpen,setEnchantOpen] = useState(false);
   const [smithOpen,setSmithOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -137,6 +141,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
     setEditing(false);
   };
 
+  if (jw && jewelActive()) return <JewelDesk fromWorkshop initialItemId={item.id} back={()=>setJw(false)} close={onClose}/>;
   if (enchantOpen) return <EnchantDesk fromWorkshop initialItemId={item.id} back={()=>setEnchantOpen(false)} close={onClose}/>;
   if (smithOpen && smithActive()) return <SmithDesk fromWorkshop initialItemId={item.id} back={onClose} close={onClose} />;
   return (
@@ -194,6 +199,8 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
           <ItemImageBlock item={item} onUpdate={(patch) => updateItem(item.id, patch)} />
 
           {item.forgeName && <div className="text-xs text-dim break-words">{item.forgeName.locked ? "真名已锁定" : "器名履历"} · 初名「{item.forgeName.original}」{item.forgeName.aliases?.filter(n=>n!==item.forgeName!.original).map(n=><span key={n}> · 曾用名「{n}」</span>)}</div>}
+          <JewelInfo item={item}/>
+          {jewelActive() && (item.jewel || ['武器','防具','饰品','宝石'].includes(item.category)) && <button className="text-xs text-cyan-200" onClick={()=>setJw(true)}>带入宝石工坊</button>}
           {item.enchant && <EnchantInfo item={item}/>}
           {(item.enchant || (enchantActive() && ['武器','防具','饰品'].includes(item.category))) && <button className="text-xs text-teal-200" onClick={()=>setEnchantOpen(true)}>附魔工坊 · 查看与装配 →</button>}
           {item.smith && <section className="rounded-lg border border-amber-600/40 p-3 text-xs leading-relaxed text-amber-100">

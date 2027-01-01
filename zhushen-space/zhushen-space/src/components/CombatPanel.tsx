@@ -447,7 +447,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   // 当前出手角色可用的战斗道具（B1 取背包，队友取 NPC 物品；排除装备/已装备/空数量；要有效果或属消耗类）
   const actorItems = useMemo(() => (curId === 'B1' || (mpMode === 'guest' && curId === `MP_${mySeatId}`)) ? playerItems : (npcsMap[curId ?? '']?.items ?? []), [curId, mpMode, mySeatId, playerItems, npcsMap]);
   const usableItems = useMemo(() => actorItems.filter((i: any) =>
-    !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
+    !i.jewel && !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
     !i.equipped && (i.quantity ?? 0) > 0 && !/武器|防具|饰品|宝石/.test(i.category ?? '')
     && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? '')) && inferItemEffect(i).kind !== 'none'
   ), [actorItems,curId,battle.alchemy]);
@@ -759,6 +759,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
               )}
               <EndStats battle={battle} />
+              {!!battle.participants.B1?.jewel?.facts.length && <div className="rounded bg-cyan-950/30 p-2 text-xs text-cyan-100">
+                <b>宝石实录</b>{battle.participants.B1.jewel.facts.map((f,i)=><div key={i}>{f.detail}</div>)}
+              </div>}
               {battle.participants.B1?.enchant && (
                 <details className="text-xs text-teal-200">
                   <summary className="cursor-pointer">附魔实录 · {battle.training?'演练不扣格':'本场已结'}</summary>
@@ -825,6 +828,17 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {curActor?.jewel && !battle.raid && !mpMode && !apiBusy && !failure &&
+                <div className="space-y-1 rounded border border-cyan-800/60 bg-cyan-950/20 px-2 py-1 text-xs text-cyan-100">
+                {curActor.jewel.guard&&<div>{curActor.jewel.guard.name} · {curActor.jewel.guard.ally?'挡潮 · '+(battle.initialState[curActor.jewel.guard.ally]?.name||'同伴未出战'):'护身'} · {curActor.jewel.guarded?'本场已触发':'余伤达两成时抵去至多 '+curActor.jewel.guard.delta}</div>}
+                {curActor.jewel.pierce&&<button type="button" aria-pressed={curActor.jewel.waiting} disabled={!myTurn||autoOn||curActor.jewel.opened}
+                  className="rounded bg-cyan-950 px-2 py-1 disabled:opacity-60" onClick={()=>{
+                    const c=useCombat.getState(); if(c.battle!==battle||!myTurn||curId!=='B1')return;
+                    const next=structuredClone(battle),j=next.participants.B1.jewel!;
+                    j.waiting=!j.waiting; c.setBattle(next);
+                  }}>{curActor.jewel.pierce.name} · {curActor.jewel.opened?'开缝已用':curActor.jewel.waiting?'等盾中 · 普攻追加削盾，点此暂停':'启用等盾'}</button>}
+                {curActor.jewel.echoes?.length&&<div>回声母晶 · {battle.training?'演练不记成长':'战后核验回声'}</div>}
+              </div>}
               {et && !apiBusy && !autoOn && !failure && (
                 <div className="space-y-1 rounded border border-teal-800/60 bg-teal-950/20 px-2 py-1 text-xs text-teal-100">
                   {et.rune && <div>{et.rune.name} · {et.spent?'本场已触发':et.guard?'守势就绪':'器纹待命'}</div>}

@@ -8,6 +8,9 @@ import { generationScope } from '../systems/generationDiagnostics';
 import { PanelMark } from './PanelChrome';
 import { ForgeEmpty } from './ForgeKit';
 import { ForgeMark } from './resonance/ForgeMark';
+import { jewelActive } from '../systems/jewel';
+import { JewelDesk } from './JewelDesk';
+import { JewelSwitch } from './JewelInfo';
 import { useState, useEffect, useRef } from 'react';
 import {
   useItems, gradeNameClass, gradeBadgeClass, socketsOf, gradeToNum, MAX_SOCKETS, ITEM_GRADES,
@@ -15,7 +18,7 @@ import {
 } from '../store/itemStore';
 import {
   generateGemShop, gemFitsSlot, isHighGem,
-  safeRemoveCost, SHATTER_CHANCE, drillCost, drillRate, stabilizerCost,
+  mountPrice, SHATTER_CHANCE, drillCost, drillRate, stabilizerCost,
   makeCustomGem, parseGeneratedGems, GEM_GEN_PROMPT, GEM_SLOTS,
   type GeneratedGem, type SynthResult,
 } from '../systems/gemEngine';
@@ -51,6 +54,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const isHome = true;   // 区域限制已取消：宝石交易/镶嵌在任何世界均可进行
 
   const [tab, setTab]           = useState<'shop' | 'socket' | 'synth' | 'sets' | 'custom'>('shop');
+  const [jw,setJw] = useState(false);
   const [shopGrade, setShopGrade] = useState('紫色');
   const [shopGems, setShopGems] = useState<GeneratedGem[]>([]);
   const equips = items.filter(it => EQUIP_CATS.includes(it.category) && !isLoanItem(it));
@@ -160,9 +164,10 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const synthTier = synthFilled[0]?.gradeDesc ?? null;
   const remaining = (gem: InventoryItem) => gem.quantity - synthFilled.filter(g => g.id === gem.id).length;
   const synthBag = bagGems.filter(gem => remaining(gem) > 0);
-  const synthReady = isHome && synthFilled.length === 3 && (!useStab || !synthTier || currency.乐园币 >= stabilizerCost(synthTier));
+  const synthReady = isHome && synthTier!==ITEM_GRADES.at(-1) && synthFilled.length === 3 && (!useStab || !synthTier || currency.乐园币 >= stabilizerCost(synthTier));
 
   const placeSynth = (gem: InventoryItem) => {
+    if (gem.jewel) return flash('工艺宝石请在宝石工坊合成，以免丢失工艺记录');
     if (synthTier && gem.gradeDesc !== synthTier) return flash('需同品级宝石');
     const idx = synthSlots.findIndex((x) => !x);
     if (idx < 0) return flash('已放满 3 颗');
@@ -187,6 +192,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     </button>
   );
 
+  if (jw && jewelActive()) return <JewelDesk fromWorkshop initialItemId={sel?.id} back={()=>setJw(false)} close={onClose}/>;
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -208,6 +214,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
 
         {/* Tab 切换 */}
         <div className="forge-strip shrink-0 border-b border-edge bg-panel2/30">
+          {jewelActive() && <button className="text-xs text-cyan-200 shrink-0" onClick={()=>setJw(true)}>宝石工坊</button>}
           <TabBtn k="shop" label="宝石商店" />
           <TabBtn k="socket" label="镶嵌打孔" />
           <TabBtn k="synth" label="宝石合成" />
@@ -354,12 +361,13 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                           <div className="min-w-0 flex-1">
                             <div className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.tier)}`}>{i + 1} · {gem.name} · {gem.tier}</div>
                             <div className={`text-[11.5px] leading-snug ${gem.high ? 'text-amber-200/85' : 'text-slate-200/80'}`}>{gem.statText}</div>
+                            {gem.jewel && <JewelSwitch key={sel.id+'/'+gem.jewel.uid} equip={sel} index={i} done={msg=>{keepTarget(sel);flash(msg)}}/>}
                           </div>
                           <div className="flex flex-col gap-1 shrink-0">
                             <button onClick={e => e.detail <= 1 && unsocket(sel, i, false)} disabled={!enabled || !isHome}
                               className="px-2 py-0.5 rounded text-[10.5px] border border-blood/40 text-blood/80 hover:bg-blood/10 disabled:opacity-30" title={`约${Math.round(SHATTER_CHANCE*100)}%几率碎裂`}>剥离</button>
                             <button onClick={e => e.detail <= 1 && unsocket(sel, i, true)} disabled={!enabled || !isHome}
-                              className="px-2 py-0.5 rounded text-[10.5px] border border-god/30 text-god/80 hover:bg-god/10 disabled:opacity-30" title={`委托里德无损取出 · ${safeRemoveCost(gem.tier).toLocaleString()} 乐园币`}>无损 · {safeRemoveCost(gem.tier).toLocaleString()} 币</button>
+                              className="px-2 py-0.5 rounded text-[10.5px] border border-god/30 text-god/80 hover:bg-god/10 disabled:opacity-30" title={`委托里德无损取出 · ${mountPrice(gem).toLocaleString()} 乐园币`}>无损 · {mountPrice(gem).toLocaleString()} 币</button>
                           </div>
                         </div>
                       ) : (
@@ -426,6 +434,8 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
             </div>
             {/* 稳定剂 + 合成 */}
             <div className="shrink-0 px-4 pb-2 flex flex-wrap items-center justify-center gap-3">
+              {synthTier===ITEM_GRADES.at(-1)&&<p className="text-xs text-amber-200">已达最高品级，不能再升档。</p>}
+              {synthTier==='暗金'&&<p className="text-xs text-amber-200">跨入传说会更换属性池。{jewelActive()?'需明确指定换相方向，请用宝石工坊。':'原有基础属性无法原样保留。'}</p>}
               <label className={`flex items-center gap-1.5 text-[12px] ${synthTier ? 'text-slate-200' : 'text-dim/30'}`}>
                 <input type="checkbox" checked={useStab} disabled={!synthTier} onChange={(e) => setUseStab(e.target.checked)} />
                 融合稳定剂（锁定属性{synthTier ? ` · ${stabilizerCost(synthTier).toLocaleString()}币` : ''}）

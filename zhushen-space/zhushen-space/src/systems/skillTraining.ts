@@ -116,6 +116,10 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
 
 export function settleSubProfTraining(name: string, points: number, pay: Pay) {
   return runStateTransaction('副职业进修', () => {
+    if (sameProf(name,'宝石工艺')) {
+      const state = useSubProfTree.getState().progress.B1?.jewel;
+      if (state?.version!==1 || state.pause) throw Error('请先在副职业界面登记或恢复宝石研习');
+    }
     if (sameProf(name,'附魔') && !useSubProfTree.getState().progress.B1?.enchant) throw Error('请先在副职业界面登记附魔师');
     const before = subProfMastery(name);
     if (!useCharacters.getState().characters.B1?.subProfessions?.some(p => p.name === name) ||

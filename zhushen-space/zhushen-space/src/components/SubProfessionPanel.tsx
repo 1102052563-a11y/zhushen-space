@@ -8,7 +8,9 @@ import { RecipeActions } from './RecipeActions';
 import { RecipeGenerator } from './RecipeGenerator';
 import { learnedMode } from '../systems/craftLearned';
 import { EnchantDesk } from './EnchantDesk';
-import { ENCHANT_TREE } from '../store/subProfTreeStore';
+import { JewelDesk } from './JewelDesk';
+import { jewelActive } from '../systems/jewel';
+import { JEWEL_TREE, ENCHANT_TREE } from '../store/subProfTreeStore';
 import { enchantActive } from '../systems/enchant';
 import { SmithDesk } from './SmithDesk';
 import { AlchemyDesk } from './AlchemyDesk';
@@ -52,6 +54,7 @@ function Bar({ value, cls }: { value: number; cls: string }) {
 }
 
 export default function SubProfessionPanel({ onClose }: { onClose: () => void }) {
+  const [jewel,setJewel] = useState(false);
   const [enchant, setEnchant] = useState(false);
   const [smith, setSmith] = useState(false);
   const [lab, setLab] = useState(false);
@@ -113,7 +116,9 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
   const missing = selIsRecipe && selRank > 0 && !learned;
   const et = tree?.id === ENCHANT_TREE;
   const etLocked = et && (!enchantActive() || current?.enchant?.pause);
-  const selIsQualia = !et && !!learned && selRank < selMaxR;
+  const jw = tree?.id === JEWEL_TREE;
+  const jwLocked = jw && (!jewelActive() || current?.jewel?.pause);
+  const selIsQualia = !jw && !et && !!learned && selRank < selMaxR;
 
   // AI 质变当前配方（rank≥1 再投点）：输入当前配方 → 升级版（提产出/品质/效果/加新效果）
   const aiQualia = async () => {
@@ -149,6 +154,7 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
 
   const doRankUp = () => {
     if (!tree || !selNode || missing || qualiaBusy || useSubProfTree.getState().progress.B1 !== current) return;
+    if (jwLocked) { setJewel(true); return; }
     if (etLocked) { setEnchant(true); return; }
     if (selIsQualia) { setConfirmQid(selNode.id); return; }   // 质变需二次确认（调 AI·计费）
     if (!canRankUp(tree, selNode.id, prog, ctx).ok) return;
@@ -162,6 +168,7 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
   };
   const doExchange = (n: number) => { if (useSubProfTree.getState().exchangePP('B1', n) > 0) force((x) => x + 1); };
   const totalRecipes = subProfs.reduce((a, sp) => a + (sp.recipes?.length ?? 0), 0);
+  if (jewel) return <JewelDesk back={() => {setJewel(false);browseTo(JEWEL_TREE)}} close={onClose} />;
   if (enchant) return <EnchantDesk back={() => {setEnchant(false);browseTo(ENCHANT_TREE)}} close={onClose} />;
   if (smith) return <SmithDesk back={() => setSmith(false)} close={onClose} />;
   if (lab) return <AlchemyDesk back={() => setLab(false)} close={onClose} />;
@@ -173,13 +180,14 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
       banner={<TreeTargetLink craft close={onClose} jump={browseTo} />}
       professionTools={<><button type="button" disabled={!!qualiaBusy} onClick={() => setLab(true)}>炼金原典</button>
         <button type="button" disabled={!!qualiaBusy} onClick={() => setSmith(true)}>锻造师</button>
-        <button type="button" disabled={!!qualiaBusy} onClick={() => setEnchant(true)}>附魔师</button></>}
+        <button type="button" disabled={!!qualiaBusy} onClick={() => setEnchant(true)}>附魔师</button>
+        <button type="button" disabled={!!qualiaBusy} onClick={() => setJewel(true)}>宝石师</button></>}
       initialBook={!!focus?.recipeId}
       notice={msg} status={known && mastery ? mastery.tier + ' · ' + mastery.spent + ' 点' : tree ? '未入门' : effTier} recipeCount={totalRecipes}
       recipeBook={subProfs.length ? subProfs.map(sp => <SubProfCard key={sp.name} sp={sp} mastery={subProfMastery(sp.name, 'B1')}
         close={onClose} focusRecipe={sameProf(sp.name, focus?.profession) ? focus?.recipeId : undefined} />) : null}
       controls={<>
-        <p>与技能树共用潜能。初次点亮可学习{recipeLabel}，再次钻研需确认调用 AI。基本功会提高熟练度。</p>
+        <p>与技能树共用潜能。{jw||et?'星图提供图纸研究权和批注，验收后才能制作。':'初次点亮可学习'+recipeLabel+'，再次钻研需确认调用 AI。基本功会提高熟练度。'}</p>
         <div className="path-action-row">
           <span>{wallet.detail} · 本树投入 {prog?.treeSpent ?? 0} · 副职业累计兑换 {exBought} 点</span>
           {mastery && known && <span className="flex items-center gap-2 flex-wrap">
@@ -193,6 +201,7 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
           spent={current?.unassignedSpent ?? 0} tree={tree} resolve={() => useSubProfTree.getState().resolveLegacy('B1', tree.id)} />}
       </>}
     >
+      {jw && <button className="text-xs text-teal-200" onClick={()=>setJewel(true)}>{jwLocked?'仅预览 · 去宝石师登记或恢复研习':'进入宝石工坊 · 研图与加工'}</button>}
       {et && <button className="text-xs text-teal-200" onClick={()=>setEnchant(true)}>{etLocked?'仅预览 · 去附魔师登记或恢复研习':'进入附魔工坊 · 试刻验收'}</button>}
       {selNode && <>
         <div className="path-detail-summary">
@@ -208,11 +217,11 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
             </div>
             {selNode.desc && <p className="text-[13px] text-dim/70 mt-1 leading-relaxed">{asText(selNode.desc)}</p>}
           </div>
-          <button onClick={doRankUp} disabled={!!etLocked || !selChk?.ok || missing || !!qualiaBusy}
+          <button onClick={doRankUp} disabled={!!jwLocked || !!etLocked || !selChk?.ok || missing || !!qualiaBusy}
             className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !qualiaBusy)
               ? (selIsQualia ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
               : 'border border-edge text-dim/40 cursor-not-allowed'}`}>
-            {qualiaBusy === selNode.id ? '质变中…' : selRank >= selMaxR ? '已点满' : selIsQualia ? '钻研·质变' : et && selIsRecipe ? (selRank?'研习批注':'领取研究权') : selIsRecipe ? `学会${recipeLabel}` : selRank === 0 ? '研习' : '＋练一次'} <span className="text-[11px] opacity-70">潜能 {selNode.cost}</span>
+            {qualiaBusy === selNode.id ? '质变中…' : selRank >= selMaxR ? '已点满' : selIsQualia ? '钻研·质变' : (jw || et) && selIsRecipe ? (selRank?'研习批注':'领取研究权') : selIsRecipe ? `学会${recipeLabel}` : selRank === 0 ? '研习' : '＋练一次'} <span className="text-[11px] opacity-70">潜能 {selNode.cost}</span>
           </button>
         </div>
         <TreeGoal craft tree={tree} node={selNode} progress={prog} ctx={ctx} available={avail} select={selectNode} close={onClose} />
@@ -318,8 +327,8 @@ function RecipeRow({ r, label, onSave, onDelete, profession, focused, close }: {
           {r.materials && <div><span className="text-dim/45">{label === '技法' ? '条件' : '材料'} · </span>{r.materials}</div>}
           {r.output && <div><span className="text-dim/45">{label === '技法' ? '效果' : '产物'} · </span>{r.output}</div>}
           {r.desc && <div className="italic text-dim/55">{r.desc}</div>}
-          {r.enchantId?<div className="text-teal-200">附魔师 → 图谱与工坊 · 按编号选本体</div>:<RecipeActions profession={profession} recipe={r} close={close} />}
-          {!r.alchemyId && !r.smithId && !r.enchantId && <div className="flex justify-end gap-3 pt-0.5">
+          {r.jewelId?<div className="text-teal-200">宝石师 → 图谱 · 按编号加工</div>:r.enchantId?<div className="text-teal-200">附魔师 → 图谱与工坊 · 按编号选本体</div>:<RecipeActions profession={profession} recipe={r} close={close} />}
+          {!r.alchemyId && !r.smithId && !r.enchantId && !r.jewelId && <div className="flex justify-end gap-3 pt-0.5">
             <button onClick={() => setEditing(true)} className="text-[11px] text-god/70 hover:text-god">编辑</button>
             <button onClick={onDelete} className="text-[11px] text-blood/50 hover:text-blood">删除</button>
           </div>}

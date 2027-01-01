@@ -58,6 +58,7 @@ export interface BossPhaseDef {
 
 /* 参战者静态统计块：建战时算一次并锚定（存档/读档据此复原，避免六维漂移影响进行中的战斗） */
 export interface CombatStatBlock {
+  jewelKit?: import('../systems/jewelCombat').JewelKit;
   enchantKit?: Pick<import('../systems/enchantCombat').EnchantFight, 'rune'|'foil'>;
   smithKit?: import('../systems/smithCombat').SmithFight['pieces'];
   smithTags?: string[];
@@ -93,6 +94,7 @@ export interface CombatStatBlock {
 
 /* 参战者动态运行态 */
 export interface Combatant {
+  jewel?: import('../systems/jewelCombat').JewelFight;
   enchant?: import('../systems/enchantCombat').EnchantFight;
   smith?: import('../systems/smithCombat').SmithFight;
   smithChill?: string;

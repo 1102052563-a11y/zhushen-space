@@ -315,6 +315,9 @@ export type GemSlotKind = '武器' | '防具' | '饰品' | '通用';
 
 /** 已镶嵌进装备的宝石快照（镶嵌时从宝石物品烘焙；数值在获得宝石时即已确定，镶嵌只套用，不再重算）*/
 export interface SocketedGem {
+  jewel?: import('../systems/jewelWorkTypes').JewelMark;
+  jewelTray?: 'guard' | 'quick';
+  jewelArray?: { units:string[]; ally:string; active:boolean };
   gemId: string;     // 源宝石物品 id（仅追溯；宝石已从背包消耗）
   name: string;
   tier: string;      // 品级 gradeDesc
@@ -331,6 +334,7 @@ export interface SocketedGem {
 export interface InventoryItem {
   alchemy?: import('../systems/alchemyTypes').AlchemyProduct;
   enchant?: import('../systems/enchantTypes').EnchantGear;
+  jewel?: import('../systems/jewelWorkTypes').JewelMark;
   smith?: import('../systems/smithCatalog').SmithMark;
   molianBinding?: 'practice'|'relic';
   id: string;
@@ -548,7 +552,7 @@ export const MAX_ITEM_GAIN = ITEM_STACK_LIMIT * 1000;
 function stackKey(it: ItemGain): string | undefined {
   if (!it.name?.trim() || !isStackableCat(it.category) || it.category === '载具' || it.equipped ||
       it.locked || it.archived || it.exchangeCost || it.acquisition === '世界专属兑换' ||
-      it.settlementChestId || it.molianBinding || it.smith || it.enchant ||
+      it.settlementChestId || it.molianBinding || it.smith || it.enchant || it.jewel ||
       (it.id && (isLoanItem({ id: it.id }) || useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length))) return;
   // 品级与效果原文参与比较。不能删去负号、小数点或名称内的字再匹配。
   return JSON.stringify([

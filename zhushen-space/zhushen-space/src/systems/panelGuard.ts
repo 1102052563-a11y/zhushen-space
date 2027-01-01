@@ -98,7 +98,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   // 只认开箱收据中的原箱，不拿同批产物或别的消耗品作为开箱依据。
   const opened = new Map(events.filter(e => e.source === '开箱入库')
     .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
-  const spent = new Map(events.filter(e => /^(背包使用|系统商店出售|系统商店买卖|私信成交|频道出售|频道换物|合成入库|锻造研习|炼金研习|宝石合成|宝石镶嵌)$/.test(e.source))
+  const spent = new Map(events.filter(e => /^(背包使用|系统商店出售|系统商店买卖|私信成交|频道出售|频道换物|合成入库|锻造研习|炼金研习|宝石研习|宝石合成|宝石镶嵌)$/.test(e.source))
     .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
   const remaining = [...opened.values()].filter(i => i.left > 0);
   function openAgain(id: string, name: string) {

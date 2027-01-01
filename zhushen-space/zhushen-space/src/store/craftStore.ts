@@ -60,6 +60,7 @@ export interface CraftPetTalent {
 }
 
 export interface CraftProduct {
+  jewelRough?: import('../systems/jewelWorkTypes').JewelMark;
   name: string;
   category: string;
   subType?: string;

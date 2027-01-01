@@ -139,7 +139,7 @@ const itemKeys = {
   affixLevel: '_词缀结算等级', awakenLv: '_觉醒阶数', ascendLv: '_进阶次数', craft: '_工艺', equipSet: '_锻造套装',
   sockets: '_镶嵌孔', gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装',
   image: '_有图片', numeric: '_数值', addedAt: '_加入时间', exchangeCost: '_世界兑换实付',
-} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId' | 'molianBinding' | 'alchemy' | 'smith' | 'enchant'>, string>;
+} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId' | 'molianBinding' | 'alchemy' | 'smith' | 'enchant' | 'jewel'>, string>;
 
 function itemView(it: InventoryItem) {
   const values = Object.fromEntries(Object.entries(itemKeys).filter(([key])=>key !== 'tactical' || it.tactical).map(([key, name]) => [name, detail(it[key as keyof InventoryItem]) ?? '']));
@@ -147,7 +147,7 @@ function itemView(it: InventoryItem) {
   if (hasVaultContents(it, it.intro)) delete values.简介;
   if (hasVaultContents(it, it.appearance)) delete values.外观;
   return {
-    ...values, ...(it.forgeName?.locked ? { _真名已锁定: true } : {}), ...(it.effectDetail ? { _补充说明: show(it.effectDetail) } : {}),
+    ...values, ...(it.jewel ? {_宝石工艺:'工艺实物，仅可按事实扣减或备注，属性、工艺号与数量上限只读。'} : {}), ...(it.forgeName?.locked ? { _真名已锁定: true } : {}), ...(it.effectDetail ? { _补充说明: show(it.effectDetail) } : {}),
     数量: it.quantity, 已锁定: !!it.locked, 已装备: !!it.equipped,
     ...(isBrokenDurability(it.durability) ? { _破损: true } : {}),
     槽位: slotOf(it), 标签: Array.isArray(it.tags) ? it.tags.map(show) : [], 条件加成: !!it.condBonus, _有图片: !!it.image, _已收纳: !!it.archived,
@@ -265,6 +265,8 @@ function itemPatch(p: ItemFields, source?: InventoryItem, removal?: Removal): Pa
   if (source) {
     check(!source.locked, '已锁定物品只读');
     if (source.forgeName?.locked && p.名称 !== undefined) check(p.名称 === source.name, '真名已锁定，保留原装备名');
+    if(source.jewel)check(Object.keys(p).every(k=>k==='数量'||k==='备注')&&(p.数量??0)<=source.quantity,
+      '工艺实物只能按事实消耗或备注，改造请使用宝石工坊');
     if (p.耐久 && source.durability) {
       const original = /^\d{1,7}\s*[/／]\s*(\d{1,7})$/.exec(source.durability.trim());
       if (original && Number(original[1]) > 0) {

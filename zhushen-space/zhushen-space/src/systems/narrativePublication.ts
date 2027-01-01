@@ -23,6 +23,7 @@ import { settlementReturns } from './settlementReturns';
 import { returnFromWorld } from './worldEntry';
 import { captureTurnSnapshot } from './captureTurnSnapshot';
 import type { ChatMessage } from './chatMessage';
+import { jewelRoughReward } from './jewelReward';
 import { rollGemDrops } from './gemDrop';
 import { mpHostExcludeRule } from './mpParty';
 import { finalizeNarrative, parseNarrativeReply, placeNarrative, validateNarrativeTarget, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
@@ -76,7 +77,7 @@ function rollAndApplyGemDrops(rawNarrative: string, saved: { current: TurnGemDro
   const drops = replay ?? rollGemDrops(rawNarrative, {
     tier: p?.tier, level: p?.level,
     config: { enabled: true, rate: st.gemDropRate ?? 0.2, maxPerTurn: 1 },   // 仅击杀强敌可能掉·每回合至多 1 颗
-  });
+  }).map(d=>jewelRoughReward(d,'roughDrop'));
   const previous = saved.current;
   onStateRollback(() => { saved.current = previous; });
   saved.current = drops;
@@ -84,7 +85,8 @@ function rollAndApplyGemDrops(rawNarrative: string, saved: { current: TurnGemDro
   const I = useItems.getState();
   for (const d of drops) I.addItem(d);
   const names = drops.map((d) => d.name).join('、');
-  pushSceneNotice(`【场外·掉落】击败强敌后，从其身上拾得宝石：${names}（已入背包，可到💎镶嵌所镶嵌；集齐同套装宝石激活套装加成）`);
+  if(drops.some(d=>d.jewel?.kind==='rough'))pushSceneNotice(`【场外·掉落】已按偏好改领同档原石 ${names}，可在宝石工坊切割，不另发成石。`);
+  else pushSceneNotice(`【场外·掉落】击败强敌后，从其身上拾得宝石：${names}（已入背包，可到💎镶嵌所镶嵌；集齐同套装宝石激活套装加成）`);
   onStateCommit(() => playSfx('coin'));
   return `\n\n> 💎 **战利品** · 击杀强敌掉落：${drops.map((d) => `**${d.name}**`).join('、')}（已入背包）`;
 }
