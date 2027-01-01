@@ -79,7 +79,7 @@ it('物品路径不跨表删除普通装备，也不允许借别名重复扣箱�
   const before = buildMvuSnapshot().data;
   expect(() => applyMvuPatch([openChest], { ...before, 背包: { [chest.id]: { 数量: 1 } } })).toThrow(/编号重复/);
   expect(() => applyMvuPatch([openChest], { ...before, 装备: {} })).toThrow(/父路径不存在/);
-  expect(() => applyMvuPatch([{ ...zero, path: openChest.path + '/数量' }], before)).toThrow(/父路径不存在/);
+  expect(applyMvuPatch([{ ...zero, path: openChest.path + '/数量' }], before)).toEqual(applyMvuPatch([remove], before));
   for (const ops of [[openChest, remove], [remove, openChest], [zero, openChest], [openChest, zero],
     [openChest, { op: 'replace', path: path + '/备注', value: '开过' }], [{ ...openChest, value: 0 }]]) {
     expect(plan([...ops, herbs]).apply, JSON.stringify(ops)).toBeUndefined();

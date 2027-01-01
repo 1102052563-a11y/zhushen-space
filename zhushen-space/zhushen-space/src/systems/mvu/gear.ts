@@ -8,7 +8,7 @@ import { isQuestName, normSkillTier, SKILL_TIER_ORDER, useCharacters, type Skill
 import { useSettings } from '../../store/settingsStore';
 import { isLockedKey, lkCharSkill, lkItemField, useLocks } from '../../store/lockStore';
 import {
-  additions, changes, checkItemRemovalLock, count, defined, detail, freshId, itemFields, itemKey, itemPatch, itemView,
+  additions, changes, checkItemRemovalLock, defined, detail, freshId, itemFields, itemKey, itemPatch, itemView,
   line, numericField, numericView, optional, pins, record, reserveName, select, show, skillNumeric, slotOf, tags, uniqueRows, writeItem,
 } from './inventory';
 import { isEquippableCategory, SLOT_DEFS } from '../equipSlots';
@@ -21,10 +21,11 @@ import { isRelaxedMvu } from './relaxed';
 import { boundedNumber, mvuNumericInput } from './limits';
 import { castFieldLabel, fieldIssues } from './castFields';
 import { checkRepair, isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
+import { gearChest } from './chestPaths';
 
 type Data = Record<string, unknown>;
 const roots = ['装备', '新增装备', '技能', '新增技能'];
-const gearTypes = ['武器', '防具', '饰品', '特殊物品', '工具', '其他物品', '载具', '法宝'] as const;
+const gearTypes = ['武器', '防具', '饰品', '特殊物品', '其他物品', '载具', '法宝'] as const;
 function check(ok: unknown, reason: string): asserts ok {
   if (!ok) throw new MvuValidationError('MVU 主角装备或技能更新失败：' + reason);
 }
@@ -71,7 +72,7 @@ export function buildGear(input: string): { data: Data; rules: string } {
       ? '槽位空串表示卸下，换装会卸下同槽旧装。不得抢占锁定槽位或同时穿戴两件到一个槽，必须满足需求。' + slots + '。'
       : '自动装备关闭，只可把槽位改为空串卸下，取得装备时留空槽位。'),
     '      - 仅在实际获得新装备时向 /装备/- 插入。必填名称、类型、品级、效果，不填 ID 或数量。长刀归武器、胸铠归防具、戒指归饰品，原称写细分类型。只有正文明确穿戴才写具体槽位，副武器和饰品须指定编号。按物品模板补全详情。',
-    '      - 类型限' + gearTypes.join('、') + '。品级限' + ITEM_GRADES.join('、') + '。设施已发放和已有同名装备不重复创建，货币、点数不得作为装备。',
+    '      - 类型限' + gearTypes.join('、') + '。工具和新获得的宝箱请用 /物品/-，填写实际数量。品级限' + ITEM_GRADES.join('、') + '。设施已发放和已有同名装备不重复创建，货币、点数不得作为装备。',
     '      - ' + loadoutDetailRules('gear').replaceAll('\n', '\n      - '),
     '  技能:',
     '    type: object',
@@ -86,14 +87,20 @@ export function buildGear(input: string): { data: Data; rules: string } {
 }
 
 // 所有写入都由具名 store 方法接收结构化参数，不将模型文本拼成游戏指令。
+// 扣减越界或小数不能取整为零，否则会把部分使用当成整件用尽。
+const gearCount = (min = 0, max = Number.MAX_SAFE_INTEGER) => z.pipe(
+  z.pipe(z.union([z.number(), z.string()]), z.transform(v => mvuNumericInput(v) ?? NaN)),
+  z.number().check(z.int(), z.minimum(min), z.maximum(max)),
+);
 const gearUpdate = z.strictObject({
   ...itemFields, 槽位: z.optional(z.string().check(z.maxLength(32))), 名称: optional(64),
-  类型: z.optional(z.enum(gearTypes)), 数量: z.optional(count),
+  类型: z.optional(z.enum(gearTypes)), 数量: z.optional(gearCount()),
 });
 const gearAdd = z.strictObject({
   ...itemFields, 槽位: z.optional(z.string().check(z.maxLength(32))), 名称: line(64), 类型: z.enum(gearTypes),
   品级: z.enum(ITEM_GRADES), 效果: line(4096), 属性加成: optional(512), 数量: z.optional(numericField('新装备数量', 1, 1)),
 });
+const chestAdd = z.extend(gearAdd, { 数量: z.optional(gearCount(1, 9999)) });
 const skillFields = {
   品级: z.optional(z.enum(SKILL_TIER_ORDER)), 冷却: optional(128), 消耗: optional(256), 目标: optional(256),
   伤害: optional(512), 属性加成: optional(512), 描述: optional(2048), 层级进度: optional(256),
@@ -198,8 +205,9 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     if (!p.success) check(false, '装备「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, p.error.issues, '装备'));
     const { 槽位: target, ...fields } = p.data;
     const quantity = fields.数量;
+    check(quantity == null || quantity >= source.quantity || !source.archived, '已收纳装备不可直接消耗或交出');
     const removal = quantity != null && quantity < source.quantity
-      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id), true, fields.耐久) : undefined;
+      ? itemRemoval(source, items, quantity, narrative, soldIds.has(source.id), true, fields.耐久) : undefined;
     check(removal !== 'used' || !isBrokenDurability(fields.耐久), '耐久归零只卸装，不能同时当作用尽移除');
     if (!relaxed && fields.耐久 && !isBrokenDurability(fields.耐久)) checkRepair(source, narrative);
     if (target !== undefined) {
@@ -222,12 +230,14 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     if (Object.keys(update).length) itemEdits.push({ source, patch: update, removal });
   }
   for (const row of additions(after.新增装备)) {
-    const parsed = gearAdd.safeParse(withNpcLoadoutNumbers('新增物品', row));
+    const schema = gearChest(row) ? chestAdd : gearAdd;
+    const parsed = schema.safeParse(withNpcLoadoutNumbers('新增物品', row));
     if (!parsed.success) check(false, '新增装备第' + (newItems.length + 1) + '件，' + fieldIssues(row, parsed.error.issues, '装备'));
     const p = parsed.data;
+    check(!p.槽位 || (p.数量 ?? 1) === 1, '堆叠宝箱不能同时穿戴');
     reserveName(p.名称, itemNames);
     const item: NewItem = quantifyEquipment({
-      name: p.名称, category: p.类型, gradeDesc: p.品级, effect: p.效果, equipped: false, quantity: 1, tags: [],
+      name: p.名称, category: p.类型, gradeDesc: p.品级, effect: p.效果, equipped: false, quantity: p.数量 ?? 1, tags: [],
       ...itemPatch(p),
     });
     if (p.槽位) {

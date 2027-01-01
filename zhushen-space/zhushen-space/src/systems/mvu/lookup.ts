@@ -1,5 +1,6 @@
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { entries, object, type Row } from './contextRows';
+import { chestRow } from './chestPaths';
 
 // 只从已经入选的变量视图提取问到的字段，不用原始仓库补回精简或封存内容。
 export function lookupNote(view: Row, input: string) {
@@ -14,19 +15,21 @@ export function lookupNote(view: Row, input: string) {
       lines.push(s.名称 + ' = ' + s.等级 + (match ? '，已掌握节点 Lv.' + match[1] + '【' + match[2] + '】' : ''));
     }
   }
-  if (/箱|物品|库存|背包|补领|领取|交付/.test(input)) {
+  if (/箱|匣|物品|装备|库存|背包|补领|领取|交付/.test(input)) {
     const opened = typeof view._面板已结算 === 'string' && /开箱|箱子|宝箱|入库|回执/.test(input)
       ? view._面板已结算.split('\n').filter(line => /^\S+ 开箱入库 /.test(line)).slice(-2) : [];
     if (opened.length) lines.push('已完成的开箱回执（负数为已消耗的箱，正数为已入库产物）', ...opened);
     const boxes = new Map<string,string[]>();
-    for (const [id,row] of entries(view.背包)) {
+    for (const table of ['背包', '装备']) for (const [id,row] of entries(view[table])) {
       if (typeof row.名称 !== 'string' || !row.名称) continue;
-      if (row.名称.includes('宝箱')) {
+      if (chestRow(row) || !row.类型 && row.名称.includes('宝箱')) {
         const ids = boxes.get(row.名称) ?? [];
         ids.push(id);
         boxes.set(row.名称,ids);
+        if (Number.isSafeInteger(row.数量) && (Number(row.数量) > 1 || input.includes(row.名称) || input.includes(id)))
+          lines.push((table === '装备' ? '/装备/' : '/物品/') + id + ' ' + row.名称 + ' ×' + row.数量);
       } else if (input.includes(row.名称) || row.名称.length >= 4 && input.includes(row.名称.slice(0,4))) {
-        lines.push('在包 ' + id + ' ' + row.名称 + ' ×' + row.数量);
+        lines.push((table === '装备' ? '装备表 ' : '在包 ') + id + ' ' + row.名称 + ' ×' + row.数量);
       }
     }
     for (const [name,ids] of boxes) {

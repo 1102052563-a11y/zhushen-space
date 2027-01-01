@@ -31,7 +31,9 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   const data = structuredClone(before.data);
   nativeCastData(data);
   addNativeFields(data);
-  const { after, patch, errors } = nativePatch(data, raw);
+  const events = useItems.getState().panelEvents;
+  const guard = events.length ? panelGuard(events, facts?.input, facts?.story) : undefined;
+  const { after, patch, errors } = nativePatch(data, raw, guard?.chestEcho);
   checkVaultGains(after,facts?.story ?? '');
   const policy = before.context;
   if (policy?.budget && policy.options.battleFocus && facts) {
@@ -39,10 +41,8 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
     if (focus) for (const op of patch.operations) checkContextAccess(data,focus.view,op);
   }
   // 原生仍直接落盘。仅对能对应到本次行动前真实面板收据的重复记账做去重。
-  const events = useItems.getState().panelEvents;
   const panelTrades: PanelEntry[] = [];
-  const panelSkips = events.length
-    ? panelGuard(events, facts?.input, facts?.story).stripMvu(data, after, panelTrades, true) : [];
+  const panelSkips = guard?.stripMvu(data, after, panelTrades, true) ?? [];
   const capture = prepareCompanions(data, after, facts?.story ?? '', errors, true);
   validateNativeArchives(data, after);
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);

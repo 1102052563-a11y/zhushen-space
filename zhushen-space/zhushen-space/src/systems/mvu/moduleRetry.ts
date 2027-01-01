@@ -4,6 +4,7 @@ import { pathOf, type MvuIssue } from './settlementGroups';
 import { applyMvuPatch, type PatchContext } from './protocol';
 import { publicMvuOperation, publicMvuPath, publicMvuText } from './publicPaths';
 import { object } from './contextRows';
+import { chestTarget } from './chestPaths';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { retiredPath } from './retiredFields';
 import { isNpcBadge } from './npcPaths';
@@ -113,6 +114,14 @@ function sparseRepair(ops: unknown[], rows: unknown[], indices: number[]) {
 export function depletionPath(row: unknown, data: Record<string, unknown>) {
   const op = object(row);
   const path = publicMvuPath(pathOf(row));
+  const box = chestTarget(data, path);
+  if (box) {
+    if (!box.available) return;
+    const base = publicMvuPath(box.base);
+    if (box.path === box.base) return op.op === 'remove' && Object.keys(op).length === 2 ? base : undefined;
+    if (op.op === 'replace' && op.value === 0 || op.op === 'delta' && op.value === -Number(box.row.数量)) return base;
+    return;
+  }
   const id = /^\/物品\/(I_B1_\d+)(?:\/数量)?$/.exec(path)?.[1];
   if (!id) return;
   const item = object(object(data.背包)[id]);
@@ -139,6 +148,21 @@ function sameItemChange(expected: unknown, row: unknown, data: Record<string, un
     return actor.在场 === true && item._编号 === id && !item.已装备 && !item.已锁定 && !item.锁定字段 &&
       typeof item.数量 === 'number' && Number.isSafeInteger(item.数量) && item.数量 > 0 &&
       (zero.op === 'replace' && zero.value === 0 || zero.op === 'delta' && zero.value === -item.数量);
+  }
+  // 旧楼可纠正同一堆宝箱的表名。原来只扣一部分时，换表不能顺带扩大扣量。
+  const oldBox = chestTarget(data, publicMvuPath(pathOf(expected)));
+  if (oldBox) {
+    const box = chestTarget(data, publicMvuPath(pathOf(row)));
+    if (!oldBox.available || !box?.available || oldBox.id !== box.id) return false;
+    if (depletionPath(expected, data) && depletionPath(row, data)) return true;
+    if (box.path === box.base || Object.keys(next).length !== 3 ||
+        typeof next.value !== 'number' || !Number.isSafeInteger(next.value)) return false;
+    const qty = Number(oldBox.row.数量);
+    const left = next.op === 'replace' ? next.value : next.op === 'delta' ? qty + next.value : NaN;
+    if (!(left > 0 && left <= qty)) return false;
+    if (depletionPath(expected, data)) return true;
+    return oldBox.path !== oldBox.base && typeof prior.value === 'number' &&
+      left === (prior.op === 'replace' ? prior.value : prior.op === 'delta' ? qty + prior.value : NaN);
   }
   const base = depletionPath(expected, data);
   if (!base) return false;

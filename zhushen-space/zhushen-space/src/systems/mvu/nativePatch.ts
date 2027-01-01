@@ -1,7 +1,9 @@
 import { archiveReplacement, hiddenArchivePath, npcProfileInsert, privatePath, privateCard, privateColumn } from './privateCast';
 import { readMvuEnvelope, readNativeJson } from './envelope';
 import { publicMvuPath } from './publicPaths';
-import type { VerifiedPatch } from './protocol';
+import { chestTarget } from './chestPaths';
+import { mvuNumericInput } from './limits';
+import type { PatchContext, VerifiedPatch } from './protocol';
 
 export type Data = Record<string, unknown>;
 type Operation = VerifiedPatch['operations'][number];
@@ -54,7 +56,8 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
   for (let i = 0; i < parts.length; i++) {
     const scope = i === 0 || i === 2 && ['在场NPC','新增NPC','宠物','新增宠物','副职业','势力','新增势力'].includes(parts[0]);
     if (scope) {
-      const name = parts[i] === '人物档案库' ? 'NPC'
+      const name = i === 2 && ['在场NPC','新增NPC','宠物','新增宠物'].includes(parts[0]) &&
+        ['装备','物品栏'].includes(parts[i]) ? '物品' : parts[i] === '人物档案库' ? 'NPC'
         : i === 2 && parts[i] === '记忆' && ['shortTerm','longTerm','core'].includes(parts[i + 1]) ? '_记忆' : parts[i];
       const table = name === 'NPC' ? '在场NPC' : name === '物品' ? '背包'
         : name === '经历' ? (i === 0 ? '主角经历' : '_经历') : name;
@@ -69,7 +72,11 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
       }
       const rows = row(obj[table]);
       const label = name === 'NPC' || name === '宠物' ? '姓名' : '名称';
-      const known = next && (Object.hasOwn(rows, next) ? next : Object.keys(rows).find(id => {
+      const assetId = (table === '装备' || table === '背包') && /^I_(?:B1|[CG]\d+)_\d+$/.test(next);
+      if (i === 0 && assetId && append && parts.length === 2 &&
+          Object.hasOwn(row(obj[table === '装备' ? '背包' : '装备']), next))
+        throw Error('该编号已在物品或装备表中，请按原编号修改具体字段');
+      const known = next && (Object.hasOwn(rows, next) ? next : assetId ? undefined : Object.keys(rows).find(id => {
         const data = row(rows[id]);
         return data[label] === next || data._原卡编号 === next || data._名称 === next;
       }));
@@ -137,6 +144,8 @@ function write(root: Data, keys: string[], op: string, value?: unknown) {
     if (op === 'insert') node.splice(index, 0, value);
     else node[index] = value;
   } else if (record(node)) {
+    if (op === 'remove' && old === undefined && (keys[0] === '背包' || keys[0] === '装备') &&
+        keys.length === 2 && /^I_B1_\d+$/.test(last)) throw Error('该表中找不到物品原编号');
     if (op === 'remove') delete node[last];
     else node[last] = value;
   } else throw Error('找不到目标的父路径');
@@ -144,9 +153,10 @@ function write(root: Data, keys: string[], op: string, value?: unknown) {
 }
 
 // 与受审核的协议执行器分开。操作依次读取刚刚写入的结果，不预检快照、划分依赖组或修正值。
-export function nativePatch(data: Data, raw: unknown[]) {
+export function nativePatch(data: Data, raw: unknown[], chestEcho?: PatchContext['chestEcho']) {
   let after = structuredClone(data);
   const operations: Operation[] = [], indices: number[] = [], errors: string[] = [];
+  const boxSources = new Map<string, boolean>();
   raw.forEach((entry, i) => {
     try {
       const item = row(entry);
@@ -167,7 +177,27 @@ export function nativePatch(data: Data, raw: unknown[]) {
       } else {
         if (action !== 'replace' && action !== 'delta' && action !== 'insert' && action !== 'remove') throw Error('无法识别操作名');
         if (action !== 'remove' && !Object.hasOwn(item, 'value')) throw Error('缺少操作值');
-        const target = locate(after, item.path, action === 'insert', jsonCopy(item.value));
+        let source = item.path;
+        let input = jsonCopy(item.value);
+        const box = typeof source === 'string' && action !== 'insert' && chestTarget(after, publicMvuPath(source));
+        if (box && (action === 'remove') === (box.path === box.base)) {
+          if (box.duplicate) throw Error('物品和装备编号重复，无法确认宝箱');
+          if (boxSources.has(box.id) && boxSources.get(box.id) !== box.alias)
+            throw Error('同一宝箱编号不能跨表重复扣减');
+          if (box.alias) {
+            if (!box.available) throw Error('请核对宝箱原编号、锁定状态和库存');
+            const qty = Number(box.row.数量);
+            const amount = mvuNumericInput(input);
+            const left = action === 'remove' ? 0 : amount === undefined ? NaN : action === 'delta' ? qty + amount : amount;
+            const echo = (action === 'delta' && left < 0 || action === 'replace' && left === qty) &&
+              chestEcho?.(box.id, box.row.名称, qty, left - qty);
+            if (!Number.isSafeInteger(left) || !echo && (left < 0 || left >= qty)) throw Error('跨表扣减宝箱数量无效');
+            input = amount;
+            source = box.path;
+          }
+          boxSources.set(box.id, box.alias);
+        }
+        const target = locate(after, source, action === 'insert', input);
         const { path, value } = target;
         const resolved = action === 'insert' ? npcProfileInsert(data, after, path, value) : undefined;
         if (resolved === 'blocked') throw Error('已有 NPC 档案的 insert 与原值或锁定状态冲突');

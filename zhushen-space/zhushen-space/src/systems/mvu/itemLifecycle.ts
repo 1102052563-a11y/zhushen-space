@@ -1,5 +1,7 @@
 import type { InventoryItem } from '../../store/itemStore';
 import { cnNum } from '../calendar';
+import { isChest } from '../chestEngine';
+import { isEquippableCategory } from '../equipSlots';
 import { MvuValidationError } from './validation';
 import { isRelaxedMvu } from './relaxed';
 
@@ -136,8 +138,33 @@ function burnedDocument(item: InventoryItem, items: InventoryItem[], prose: stri
   return burned;
 }
 
+// 只核对明确的本轮开箱事实。原编号优先，同名多堆不按名称分摊，也不从奖励数反推用量。
+function openedChest(item: InventoryItem, items: InventoryItem[], prose: string, qty: number) {
+  if (item.category !== '特殊物品' && (isEquippableCategory(item.category) || item.category === '宝石') ||
+      !isChest(item) || !item.name) return false;
+  const unique = items.filter(it => it.name === item.name && it.quantity > 0).length === 1;
+  const facts: number[] = [];
+  for (const line of prose.replace(/[“‘"][^”’"\n]*[”’"]/gu, '').match(/[^。！？!?；;\n]+[？?]?/gu) ?? []) {
+    if (/[？?]$/.test(line)) continue;
+    for (const part of line.split(/[，,]/u)) {
+      if (past.test(part) || hypothetical.test(part) || /面板|回顾|回执|已经结算|先前|此前|上轮|原先/.test(part)) continue;
+      const byId = namesId(part, item.id);
+      if (!byId && (!unique || !part.includes(item.name) || /I_B1_\d+/.test(part))) continue;
+      const text = part.trim().replaceAll(byId ? item.id : item.name, '◆');
+      const match = /^(?:你|我|主角|契约者)?(?:这次|这回|本次|随后|接着|继续|又|再|只|仅|先|亲手|一共|共)*(?:打开|开启|拆开|开封|开)了?(?:其中的?)?\s*(?:(\d+|[一二两三四五六七八九十]+)\s*(?:只|个|份|件|枚))?\s*[「【『]?◆/.exec(text);
+      if (!match) continue;
+      facts.push(match[1] ? cnNum(match[1].replaceAll('两', '二')) : NaN);
+    }
+  }
+  if (facts.length !== 1 || !Number.isSafeInteger(facts[0])) return false;
+  if (qty !== facts[0]) throw new MvuValidationError('宝箱「' + item.name + '」' + item.id +
+    ' 本轮开启 ' + facts[0] + ' 个，与扣减数量不符，请按原编号填写实际余量');
+  return true;
+}
+
 /** 必须同时有编号补丁和发生在本轮的使用事实。单独的物品名、理由或输入不扣库存。 */
 export function confirmConsumption(item: InventoryItem, items: InventoryItem[], narrative: string, input: string, qty: number, playerName = '') {
+  if (openedChest(item, items, narrative, qty)) return false;
   const drug = medicine(item);
   const candidates = drug ? items.filter(it => medicine(it) && it.quantity > 0 && !it.archived) : [];
   const named = (it: InventoryItem, s: string) => namesId(s, it.id) || !!it.name && s.includes(it.name);
@@ -215,11 +242,13 @@ export function checkRepair(item: Item, narrative: string) {
   }
 }
 
-export function itemRemoval(item: Item, remaining: number, narrative: string, sold: boolean, gear = false, durability?: string): Removal {
+export function itemRemoval(item: InventoryItem, items: InventoryItem[], remaining: number, narrative: string,
+  sold: boolean, gear = false, durability?: string): Removal {
   if (!Number.isSafeInteger(item.quantity) || !Number.isSafeInteger(remaining) || remaining >= item.quantity || remaining < 0) {
     throw new MvuValidationError('扣减数量必须为正整数且不得超过库存');
   }
   if (sold) return 'transferred';
+  if (openedChest(item, items, narrative, item.quantity - remaining)) return 'used';
   // 原生宽松只看明确的数量和当轮耐久，交付仍须走交易模块，不能从回收站再次领取。
   if (isRelaxedMvu()) return remaining === 0 && isBrokenDurability(durability) ? 'broken' : 'used';
   const mentions = evidence(item, narrative);

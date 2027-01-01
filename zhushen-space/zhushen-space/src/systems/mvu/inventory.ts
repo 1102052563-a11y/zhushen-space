@@ -370,7 +370,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     if (parsed.data.名称) reserveName(parsed.data.名称, names);
     const quantity = parsed.data.数量;
     const removal = quantity != null && quantity < source.quantity
-      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id), false, parsed.data.耐久)
+      ? itemRemoval(source, items, quantity, narrative, soldIds.has(source.id), false, parsed.data.耐久)
       : undefined;
     if (removal === 'used' && quantity != null && (onDose || !relaxed && narrative.trim())) {
       check(!source.archived, '已收纳物品不可直接消耗');

@@ -199,6 +199,10 @@ export function internalMvuOperation(item: Data, data: Data, pointer: (s: string
         if (!object(value)) throw Error(key + '须逐条提交完整对象');
         const source = parent[table];
         if (object(source) && own(source, last)) throw Error('已有' + key + '请按原键修改具体字段');
+        if (i === 0 && (key === '物品' || key === '装备') && /^I_B1_\d+$/.test(last)) {
+          const other = parent[key === '物品' ? '装备' : '背包'];
+          if (object(other) && own(other, last)) throw Error('该编号已在物品或装备表中，请按原编号修改具体字段');
+        }
         const label = key === '宠物' ? '姓名' : '名称';
         // 仅丢弃模型猜测的空闲编号。仍交给正式新增队列分配编号、校验数量和重名。
         const generated = i === 0 && key === '物品' && isRelaxedMvu() && /^I_B1_\d+$/.test(last)

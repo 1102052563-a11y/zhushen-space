@@ -5,7 +5,8 @@ import { replayedSettlementGrant } from '../settlementReplay';
 import { panelGuard } from '../panelGuard';
 import { itemKey, line } from './inventory';
 import { isRelaxedMvu } from './relaxed';
-import { boundedNumber } from './limits';
+import { boundedNumber, mvuNumericInput } from './limits';
+import { gearChest } from './chestPaths';
 import { currencyOf, disputedLocalIncome, ensureTrade as check, goodsEvidence, transferRule, type Coin } from './tradeEvidence';
 import { reviewDeals, reviewDirect, type CashDeal } from './tradeReview';
 import { mirrorTransfer } from './tradeTransfer';
@@ -42,9 +43,17 @@ function goodsIndex(before: Data, after: Data) {
   const entries = new Map<string, Entry>();
   function register(id: string, row: Data, old?: Data, equipment = false) {
     const name = String((old ?? row).名称 ?? '');
-    const quantity = !old && equipment ? 1 : old
-      ? boundedNumber(row.数量, '物品数量', 0, isStackableCat(String(old.类型)) ? Number.MAX_SAFE_INTEGER : Number(old.数量))
-      : boundedNumber(row.数量, '物品初始数量', 1, 9999);
+    // 交易会回填成交后数量。核对原始申报值，不能先把超扣或小数改成合法的交割量。
+    let quantity: number;
+    if (old) {
+      const amount = mvuNumericInput(row.数量);
+      check(amount !== undefined && Number.isSafeInteger(amount) && amount >= 0, name + '数量越界或超出库存');
+      quantity = amount;
+    } else if (equipment && !gearChest(row)) {
+      quantity = 1;
+    } else {
+      quantity = boundedNumber(equipment ? row.数量 ?? 1 : row.数量, '物品初始数量', 1, 9999);
+    }
     check(!entries.has(id), '背包和装备编号重复，无法确认交付对象');
     entries.set(id, { id, name, old, row, previous: Number(old?.数量 ?? 0), quantity });
   }
@@ -52,7 +61,7 @@ function goodsIndex(before: Data, after: Data) {
     const updated = after[group] as Bag;
     for (const [id, old] of Object.entries((before[group] ?? {}) as Bag)) {
       check(updated && Object.hasOwn(updated, id) && updated[id], '不可直接删除整件物品，请按编号写数量');
-      register(id, updated[id], old);
+      register(id, updated[id], old, group === '装备');
     }
   }
   for (const group of ['新增物品', '新增装备']) {
@@ -139,6 +148,7 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
     check(Number.isSafeInteger(final) && final >= 0, name + '库存不足或数量越界');
     if (old) {
       check(!old.已锁定, name + '已锁定');
+      check(amount > 0 || !old._已收纳, name + '已收纳，不能直接交出');
       check(amount < 0 || isStackableCat(String(old.类型)), name + '不可堆叠，不能直接增加数量');
       check(quantity === previous || quantity === final, name + '交易数量与背包变更冲突');
       check(Object.keys(old).every(k => k === '数量' || (k === '槽位' && amount < 0 && row[k] === '') ||
@@ -213,8 +223,10 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
       const it = inventory.get(id);
       check(it && (!out || it.old), '交易编号或条目索引无效，' + id);
       let n = 数量;
-      if (!it.old) n = boundedNumber(n, '新收物品数量', 1, id.startsWith('/新增装备/') ? 1 : 9999);
-      else if (!out) {
+      if (!it.old) {
+        const single = id.startsWith('/新增装备/') && !gearChest(it.row);
+        n = boundedNumber(n, '新收物品数量', 1, single ? 1 : 9999);
+      } else if (!out) {
         const capacity = Number.MAX_SAFE_INTEGER - it.previous;
         check(capacity > 0, it.name + '库存已满');
         n = boundedNumber(n, '接收物品数量', 1, capacity);

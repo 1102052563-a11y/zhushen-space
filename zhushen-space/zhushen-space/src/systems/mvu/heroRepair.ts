@@ -4,6 +4,7 @@ import { heroFields, npcProfileFillFields } from './profileReview';
 import { isRelaxedMvu } from './relaxed';
 import { sceneFacts } from './castScene';
 import { slotAcceptsCategory } from '../equipSlots';
+import { chestTarget } from './chestPaths';
 
 type Row = Record<string, unknown>;
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) &&
@@ -243,7 +244,8 @@ export function heroRepairer(patch: unknown[], data: Row, story = '') {
         note('按已有字段匹配 ' + path);
       }
       const leaf = /^\/(背包|装备|技能|限时状态)\/([^/]+)\/(.+)$/.exec(path);
-      if (leaf && validKey(leaf[2]) && object(data[leaf[1]]) && Object.hasOwn(data[leaf[1]] as Row, leaf[2]))
+      if (leaf && validKey(leaf[2]) && object(data[leaf[1]]) &&
+          (Object.hasOwn(data[leaf[1]] as Row, leaf[2]) || leaf[3] === '数量' && chestTarget(data, path)?.available))
         value = field(leaf[1], leaf[3], value, row.op === 'delta');
       if (row.op === 'replace' && path === '/主角/状态') value = status(value);
     }

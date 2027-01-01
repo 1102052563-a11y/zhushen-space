@@ -3,6 +3,7 @@ import { pickTargetItem } from './stateParser';
 import type { CharCommand, ItemCommand, StateUpdate } from './stateParser';
 import { replayedAllocation, type PanelEntry, type PanelTarget } from './panelHistory';
 import { practicedRecipe } from './recipePractice';
+import { mvuNumericInput } from './mvu/limits';
 
 type Row = Record<string, unknown>;
 const key = (s: unknown) => String(s ?? '').normalize('NFKC').replace(/[\s·•・\-—_,，.。、|｜【】〔〕「」『』〈〉（）()]/g, '').toLowerCase();
@@ -79,7 +80,33 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         /(?:不再|没有|并未|尚未|拒绝)(?:再次)?(?:做|制|合成|调制|调配|炼制|打造)/.test(s));
     });
   });
-  const action = (name: string, gain: boolean) => {
+  // 只认开箱收据中的原箱，不拿同批产物或别的消耗品作为开箱依据。
+  const opened = new Map(events.filter(e => e.source === '开箱入库')
+    .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
+  const remaining = [...opened.values()].filter(i => i.left > 0);
+  function openAgain(id: string, name: string) {
+    const chest = opened.get(id);
+    if (!chest || chest.left <= 0 || chest.name !== name || !name) return false;
+    const target = (s: string) => {
+      const ids = s.match(/I_B1_\d+/g);
+      if (ids) return ids.includes(id);
+      if (s.includes(name)) return remaining.filter(i => i.name === name).length === 1;
+      return remaining.length === 1 && remaining[0].id === id &&
+        /开(?:启)?(?:了)?(?:剩下的?|剩余的?|其中的?)?[零一二三四五六七八九十两\d]*[只个件]?(?:宝箱|箱子)/.test(s);
+    };
+    const denied = /没有|并未|尚未|未能|无法|拒绝|停止|取消|(?:不|别|未|没)(?:要|能|会|再|再次|继续|暂时|打算){0,3}(?:打|拆)?开/;
+    const refused = (s: string) => target(s) && s.includes('开') && denied.test(s.replaceAll(name, '◆'));
+    if (orders.some(refused) || actions.some(refused)) return false;
+    const confirmed = (s: string) => {
+      if (!target(s)) return false;
+      const act = s.replaceAll(name, '◆');
+      return /(?:打开|开启|拆开|开封|(?:再|又|继续|^|只|我|你)开)(?!了?的|出|始)/.test(act) &&
+        !denied.test(act) && !/回执|面板|场外|查看|核对|询问|能否|是否|已经|已开|计划|打算/.test(act);
+    };
+    return orders.some(confirmed) || actions.some(s => again.test(s) && confirmed(s));
+  }
+  const action = (name: string, gain: boolean, id?: string) => {
+    if (!gain && id && openAgain(id, name)) return true;
     if (repeated.some(e => e.items.some(i => key(i.name) === key(name) && (gain ? i.delta > 0 : i.delta < 0)))) return true;
     const matches = gain ? receiving : spending;
     const direct = (s: string) => s.includes(name) && matches.test(s) && !/不再|并未|尚未|没有/.test(s);
@@ -162,10 +189,10 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     if (create && action(last.name, true)) return false;
     if (create) return matches.some(i => i.delta > 0 || i.changed || !i.left);
     if (cmd.type === 'consumeItem' || cmd.type === 'destroyItem' || cmd.type === 'transferItem')
-      return matches.some(i => i.delta < 0) && !action(last.name, false);
+      return matches.some(i => i.delta < 0) && !action(last.name, false, last.id);
     if (cmd.type === 'updateItemQuantity' || cmd.type === 'updateItem') {
       const qty = Number(d.newQuantity ?? d.patch?.quantity ?? d.quantity ?? d.updates?.quantity);
-      if (Number.isFinite(qty)) return matches.some(i => i.delta * (qty - last.left) > 0) && !action(last.name, qty > last.left);
+      if (Number.isFinite(qty)) return matches.some(i => i.delta * (qty - last.left) > 0) && !action(last.name, qty > last.left, last.id);
       return matches.some(i => i.changed || i.delta > 0) && !clauses.some(s => s.includes(last.name) && /受损|破损|磨损|损坏|修复|耐久下降|觉醒|蜕变/.test(s));
     }
     return false;
@@ -295,16 +322,23 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         const last = matches.at(-1)!;
         if (old.名称 !== last.name || traded.has(id)) continue;
         const amounts = matches.map(i => i.delta);
+        // 面板开 2 余 3 后，原生删除整行或归零相当于再扣 3，不能只用 -2 匹配重放。
+        const partial = opened.get(id) === last && last.left > 0 && old.数量 === last.left;
         if (!object(row)) {
-          if (!Object.hasOwn(now, id) && old.数量 === last.left && same(amounts, -last.left) && !action(last.name, false)) {
+          if (!Object.hasOwn(now, id) && old.数量 === last.left && (partial || same(amounts, -last.left)) && !action(last.name, false, id)) {
             now[id] = old;
             skipped.add(last.name + '数量');
           }
           continue;
         }
-        if (old.数量 === last.left && typeof row.数量 === 'number' &&
-            (!native || same(amounts, row.数量 - last.left)) &&
-            matches.some(i => i.delta * (Number(row.数量) - last.left) > 0) && !action(last.name, row.数量 > last.left)) {
+        const qty = partial ? mvuNumericInput(row.数量) : typeof row.数量 === 'number' ? row.数量 : undefined;
+        if (partial && native && [true, 1, 'true', '1', '是'].some(v => v === row.移除) && !action(last.name, false, id)) {
+          delete row.移除;
+          skipped.add(last.name + '数量');
+        }
+        if (old.数量 === last.left && qty !== undefined &&
+            (!native || partial && qty < last.left || same(amounts, qty - last.left)) &&
+            matches.some(i => i.delta * (qty - last.left) > 0) && !action(last.name, qty > last.left, id)) {
           row.数量 = old.数量;
           skipped.add(last.name + '数量');
         }
@@ -344,5 +378,11 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     return [...skipped].map(s => '面板已结算，跳过重复更新 · ' + s);
   }
   const freshGrant = (name: string) => items.some(i => i.delta > 0 && key(i.name) === key(name) && action(i.name, true));
-  return { blocked, state, stripMvu, character, allocation, freshGrant };
+  // 开 2 余 1 时，同一笔 -2 的回显会先触发库存不足。只为最后一笔匹配的回执保留去重机会。
+  const chestEcho = (id: string, name: unknown, qty: number, delta: number) => {
+    const last = opened.get(id);
+    return !!last && last === items.filter(i => i.id === id).at(-1) && last.name === name && last.left === qty &&
+      (delta === last.delta || delta === 0) && !action(last.name, false, id);
+  };
+  return { blocked, state, stripMvu, character, allocation, freshGrant, chestEcho };
 }

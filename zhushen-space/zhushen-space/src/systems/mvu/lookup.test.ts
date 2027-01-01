@@ -17,6 +17,15 @@ it('仅为明确查验的可见信息标注当前余额、点名技能和独立�
   expect(lookupNote({背包:{I_1:view.背包.I_1}},'清点两个箱子')).toBe('');
 });
 
+it('清点时按可见的实际表名、原编号和堆叠余量列出同名宝箱', () => {
+  const box = { 名称: '溃兵木箱', 细分类型: '宝箱', 类型: '特殊物品', 数量: 3 };
+  const result = lookupNote({ 背包: { I_B1_11: { ...box, 类型: '消耗品', 数量: 2 } },
+    装备: { I_B1_12: box, I_B1_13: { ...box, 名称: '旧剑', 类型: '武器' } } }, '清点宝箱');
+  expect(result).toContain('/物品/I_B1_11 溃兵木箱 ×2');
+  expect(result).toContain('/装备/I_B1_12 溃兵木箱 ×3');
+  expect(result).not.toContain('旧剑');
+});
+
 it('明确查阅的面板读数只附在当次请求，保留原文、旧楼与预填', () => {
   const input='查看听潮的技能等级';
   const messages=[{role:'user' as const,content:'旧楼'},{role:'system' as const,content:'【MVU · 剧情边界】规则'},
