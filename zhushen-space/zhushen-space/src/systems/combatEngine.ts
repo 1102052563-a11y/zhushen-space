@@ -23,7 +23,7 @@ import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems, gradeToNum } from '../store/itemStore';
 import { alchemyState } from './alchemy';
-import { alchemyFight, alchemyKind, alchemyCommand, useAlchemyItem, afterAlchemyAction, tickAlchemy, potionRecovery } from './alchemyCombat';
+import { alchemyFight, alchemyKind, alchemyCommand, applyAlchemyItem, afterAlchemyAction, tickAlchemy, potionRecovery } from './alchemyCombat';
 import type { Skill } from '../store/characterStore';
 import type { BattleState, CombatStatBlock, Combatant, Side, CombatActionKind, DomainState } from '../store/combatStore';
 import { useCombat, newLogId } from '../store/combatStore';
@@ -1139,7 +1139,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
           logLines.push('本次无法动用该炼金作品。');
           return {state,logLines,actorName,defeated,skipped:true};
         }
-        const result=useAlchemyItem(state,opts.itemId,opts.targetIds,item,alchemyTools(state,logLines,defeated),logLines);
+        const result=applyAlchemyItem(state,opts.itemId,opts.targetIds,item,alchemyTools(state,logLines,defeated),logLines);
         return {state,logLines,actorName,defeated,...result};
       }
       if (!item || (item.quantity ?? 1) <= 0) { logLines.push(`${actorName} 没有可用的道具。`); return { state, logLines, actorName, defeated, skipped: true }; }

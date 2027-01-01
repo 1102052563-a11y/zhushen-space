@@ -215,7 +215,7 @@ function applyDose(b:BattleState,t:Combatant,amount:number,name:string,tools:Alc
   return paid;
 }
 
-export function useAlchemyItem(b:BattleState,id:string,targets:string[],it:InventoryItem|undefined,tools:AlchemyTools,log:string[]) {
+export function applyAlchemyItem(b:BattleState,id:string,targets:string[],it:InventoryItem|undefined,tools:AlchemyTools,log:string[]) {
   const [tid,exclude]=targets;
   const plan=alchemyPlan(b,'B1',id,tid,it,exclude);
   if(plan.blocked){log.push(plan.blocked);return {skipped:true};}
