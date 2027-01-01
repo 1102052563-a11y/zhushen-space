@@ -82,6 +82,7 @@ export const reviewTopics = {
   recipeQualia: '相同投料下的产量和效果',
   recipeTreePlan: '专精分工与委托用途',
   recipeTreeFill: '工艺步骤、材料与产出',
+  recipeDraft: '自研配方档位、材料限额与成品用途',
   recipeTreeRewrite: '指定改动、原用途与保留项',
   titleFusion: '来源称号、触发场景和效果叠加',
   titleNew: '已完成事迹、身份与授予依据',
