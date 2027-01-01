@@ -1,4 +1,5 @@
 import { alchemyStory } from './alchemy';
+import { enchantContext } from './enchantCareer';
 import { smithStory } from './smith';
 import { miefaStory } from './miefaRuntime';
 import { molianStory } from './molianRuntime';
@@ -82,7 +83,7 @@ export function currentGrowthContext(input: string, inventory: InventoryItem[]) 
   if (!input.trim()) return '';
   const owner = useCharacters.getState().characters.B1;
   const jobs = owner?.subProfessions ?? [], skills = owner?.skills ?? [];
-  const lines = [alchemyStory(input), smithStory(input), miefaStory(input), molianStory(input), growthDirection(input, inventory, jobs, skills)];
+  const lines = [enchantContext(input), alchemyStory(input), smithStory(input), miefaStory(input), molianStory(input), growthDirection(input, inventory, jobs, skills)];
   const action = work.test(input) || lesson.test(input) || task.test(input) ||
     jobs.some(sp => sp.recipes?.some(r => usesTechnique(input, r.name, sp.name)));
   if (action && !/买下|购买|出售|卖掉|售出|交易成品/.test(input)) {

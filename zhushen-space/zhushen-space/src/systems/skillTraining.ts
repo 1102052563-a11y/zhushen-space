@@ -1,4 +1,4 @@
-import { useCharacters, type Skill, type Trait } from '../store/characterStore';
+import { sameProf, useCharacters, type Skill, type Trait } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { subProfMastery, SUBPROF_MASTERY_PER_SKILLPOINT, useSubProfTree } from '../store/subProfTreeStore';
@@ -116,6 +116,7 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
 
 export function settleSubProfTraining(name: string, points: number, pay: Pay) {
   return runStateTransaction('副职业进修', () => {
+    if (sameProf(name,'附魔') && !useSubProfTree.getState().progress.B1?.enchant) throw Error('请先在副职业界面登记附魔师');
     const before = subProfMastery(name);
     if (!useCharacters.getState().characters.B1?.subProfessions?.some(p => p.name === name) ||
         before.tier === '宗师' || !Number.isSafeInteger(points) || points < 1) throw Error('副职业无法继续进修');

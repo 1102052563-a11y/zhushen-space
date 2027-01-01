@@ -1,0 +1,50 @@
+.et-veil{position:fixed;inset:0;z-index:85;display:grid;place-items:center;padding:12px;background:#030b10d9;backdrop-filter:blur(6px)}
+.et-desk{--et-line:#335256;--et-accent:#86ddcb;--et-sub:#a4bcbc;color-scheme:dark;color:#edf4f0;background:#0e1a20;width:min(1020px,100%);height:min(92dvh,975px);display:flex;flex-direction:column;min-width:0;border-radius:18px;border:1px solid #436064;overflow:hidden;box-shadow:0 28px 100px #0008;font-size:14px;line-height:1.7}
+.et-desk *{min-width:0;overflow-wrap:anywhere}
+.et-desk header,.et-desk nav,.et-alert,.et-line{display:flex;align-items:center;gap:9px}
+.et-desk header,.et-desk nav,.et-alert{flex:none;border-bottom:1px solid var(--et-line);padding:12px 20px}
+.et-desk header{background:linear-gradient(90deg,#173436,#10232c);gap:16px}
+.et-desk header div{flex:1}
+.et-desk h3{font-size:18px;letter-spacing:.09em;color:#f4daab;font-weight:700;margin:0}
+.et-desk h4{font-size:16px;font-weight:600;color:#f1d4a3;line-height:1.5;margin:0}
+.et-desk nav{overflow-x:auto;padding-block:9px}
+.et-desk nav button{flex:1 0 auto;white-space:nowrap}
+.et-desk button,.et-desk input:not([type=checkbox]),.et-desk select,.et-desk textarea{color:#e1eeed;background:#162e36;border:1px solid #3a5b60;border-radius:8px;padding:8px 12px;min-height:39px;font-size:14px;line-height:1.5;max-width:100%}
+.et-desk button{transition:background .14s;cursor:pointer}
+.et-desk button:hover:not(:disabled){border-color:#88ccbd;background:#204750}
+.et-desk button:disabled{opacity:.5;cursor:not-allowed}
+.et-desk button.et-primary,.et-desk button[aria-pressed=true]:hover:not(:disabled),.et-desk button[aria-pressed=true],.et-desk button.et-primary:hover:not(:disabled){background:var(--et-accent);color:#092d2d;border-color:#a1f8dc;font-weight:600}
+.et-desk input[type=checkbox]{margin-right:5px;accent-color:var(--et-accent)}
+.et-desk select,.et-desk label input:not([type=checkbox]){background:#0e1a20;display:block;width:100%}
+.et-desk label{display:block;color:#d5e3df}
+.et-desk small,.et-desk em{font-size:13px;font-style:normal;color:var(--et-sub)}
+.et-desk h4 em{color:var(--et-accent);font-weight:400}
+.et-desk .et-warn{color:#ffc78e}
+.et-alert{color:var(--et-accent);justify-content:space-between;padding-block:6px;max-height:20dvh;overflow:auto;background:#15282b}
+.et-alert button{flex:none;min-height:32px;padding:3px 9px}
+.et-scroll{flex:1;min-height:0;padding:20px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:13px}
+.et-scroll>*{flex-shrink:0}
+.et-banner{padding:28px;border-left:3px solid #e4bb78;border-radius:10px;background:radial-gradient(circle at 94% 10%,#2b5353,transparent 50%),linear-gradient(120deg,#153336,#182830)}
+.et-banner h2{font-size:clamp(20px,3vw,29px);font-family:serif;font-weight:700;color:#f9e4bd;margin:7px 0}
+.et-line{flex-wrap:wrap}
+.et-line>select,.et-line>input{flex:1 1 145px}
+.et-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:12px;align-items:stretch}
+.et-card,.et-info section{display:flex;flex-direction:column;gap:9px;padding:16px;border:1px solid var(--et-line,#335256);border-radius:12px;background:#13252c}
+.et-info{display:grid;gap:8px}
+.et-info section{font-size:13px;line-height:1.68;color:#e2f1ef}
+.et-info strong{color:#8addcc}
+.et-info small{font-size:12px;color:#b1c9c7}
+.et-card>.et-line:last-child{margin-top:auto}
+.et-card.is-trial{border-color:#7acebc;background:#153036}
+.et-desk .smith-ai{--ink:#e3efee;--dull:var(--et-sub);--stamp:#eacc96;--line:#365557}
+.et-desk .smith-ai .sa-tabs button.active{color:#102b2c;background:#87daca}
+.path-desk .path-tools .path-options{flex-wrap:wrap}
+@media(max-width:700px){
+.et-veil{padding:0}.et-desk{width:100%;height:100dvh;border:0;border-radius:0;padding-top:env(safe-area-inset-top)}
+.et-desk header{padding:9px 11px;gap:9px}.et-desk nav{padding:8px 10px;gap:6px;flex-wrap:wrap}
+.et-desk nav button{min-height:33px;padding:5px 9px;font-size:13px}
+.et-desk .et-scroll{padding:12px 11px calc(20px + env(safe-area-inset-bottom))}
+.et-banner{padding:16px}.et-card{padding:13px}.et-desk select{font-size:14px}
+.et-desk .et-line button{flex-grow:1}.et-alert{padding-inline:12px}
+.et-desk .et-grid{grid-template-columns:minmax(0,1fr)}
+}

@@ -327,6 +327,7 @@ export interface SocketedGem {
 
 export interface InventoryItem {
   alchemy?: import('../systems/alchemyTypes').AlchemyProduct;
+  enchant?: import('../systems/enchantTypes').EnchantGear;
   smith?: import('../systems/smithCatalog').SmithMark;
   molianBinding?: 'practice'|'relic';
   id: string;
@@ -544,14 +545,14 @@ export const MAX_ITEM_GAIN = ITEM_STACK_LIMIT * 1000;
 function stackKey(it: ItemGain): string | undefined {
   if (!it.name?.trim() || !isStackableCat(it.category) || it.category === '载具' || it.equipped ||
       it.locked || it.archived || it.exchangeCost || it.acquisition === '世界专属兑换' ||
-      it.settlementChestId || it.molianBinding || it.smith ||
+      it.settlementChestId || it.molianBinding || it.smith || it.enchant ||
       (it.id && (isLoanItem({ id: it.id }) || useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length))) return;
   // 品级与效果原文参与比较。不能删去负号、小数点或名称内的字再匹配。
   return JSON.stringify([
     it.name.trim(), it.category, it.gradeDesc?.trim() ?? '', it.subType || '', it.effect?.trim() ?? '',
     it.effectDetail || '', it.activeEffect || '', it.activeDuration || '', !!it.condBonus,
     it.combatStat || '', it.durability || '', it.requirement || '', it.affix || '', it.score || '',
-    it.numeric, it.alchemy, it.gemAttr, it.gemSet, it.gemSlot, it.gems, it.sockets, it.craft, it.forgeName,
+    it.numeric, it.alchemy, it.gemAttr, it.gemSet, it.gemSlot, it.gems, it.sockets, it.craft, 'forgeName' in it ? it.forgeName : undefined,
     it.enhanceLevel, it.awakenLv, it.ascendLv, it.equipSet, it.killCount,
     [...(it.tags ?? [])].sort(), it.notes || '', it.origin === '系统商店' ? '' : it.origin || '',
     isChest(it) ? it.acquisition ?? '' : '',
@@ -820,7 +821,7 @@ export const useItems = create<ItemState>()(
           let changed = false;
           for (const it of s.items) {
             const key = Number.isSafeInteger(it.quantity) && it.quantity > 0 && it.quantity < ITEM_STACK_LIMIT &&
-              !panelItemReserved(it.id) && !it.tactical ? stackKey(it) : undefined;
+              !panelItemReserved(it.id) && !('tactical' in it && it.tactical) ? stackKey(it) : undefined;
             const at = key ? available.get(key) : undefined;
             if (!key || at === undefined) {
               if (key) available.set(key, out.length);

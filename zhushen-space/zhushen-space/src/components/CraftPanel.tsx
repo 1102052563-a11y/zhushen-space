@@ -19,6 +19,8 @@ import { useGame } from '../store/gameStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useCharacters } from '../store/characterStore';
 import { tiersForPieces } from '../systems/equipSets';
+import { EnchantDesk } from './EnchantDesk';
+import { enchantActive } from '../systems/enchant';
 import { SmithDesk } from './SmithDesk';
 import { smithActive } from '../systems/smith';
 import { smithPlanFor } from '../systems/smithCraft';
@@ -141,6 +143,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const issue = learnedIssue(session, items);
 
   const [showAll, setShowAll] = useState(false);
+  const [ench, setEnch] = useState(false);
+  useSubProfTree(s=>s.progress.B1?.enchant);
   const [smith, setSmith] = useState(false);
   useSubProfTree(s => s.progress.B1?.smith);
   const smithPlan = smithPlanFor(session);
@@ -222,6 +226,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
 
   const generating = busy || session.phase === 'generating';
   const preview = session.phase === 'preview' && !!session.pending;
+  if (ench && enchantActive()) return <EnchantDesk fromWorkshop back={()=>setEnch(false)} close={onClose}/>;
   if (smith && smithActive()) return <SmithDesk fromWorkshop back={() => setSmith(false)} close={onClose} />;
   const errored = session.phase === 'error';
   const blocked = quote?.issue || issue || (!validation.ok ? validation.why : coin < costPreview
@@ -234,6 +239,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
         <div data-sheet-head="" className="px-4 py-3 border-b border-edge bg-panel flex flex-wrap gap-2 items-center justify-between">
           <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="craft" /> 合成工坊</h2>
           <div className="flex items-center gap-3 ml-auto text-[12px]">
+            {enchantActive() && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setEnch(true)}>附魔工坊</button>}
             {smithActive() && session.phase === 'idle' && <button className="craft-book-button" onClick={() => setSmith(true)}>锻造师工坊</button>}
             <span className="text-amber-300/80">乐园币 {coin.toLocaleString()}</span>
             {session.phase === 'idle' && <button className="craft-book-button" aria-pressed={showBook}
@@ -325,6 +331,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
             /* 选料台 */
             <fieldset aria-label="投料与合成" disabled={generating} data-learned={!!target} className="forge-workspace min-w-0 h-full flex flex-col md:flex-row overflow-hidden">
               {/* 左：背包选料 */}
+              {session.modeId==='inscribe' && <p className="text-xs p-2 text-amber-200 md:max-w-28">自由铭刻 · 瑕疵可能降档，确认失败将损失本体。{enchantActive()?'确定图纸请用附魔工坊。':''}</p>}
               <div className="forge-materials md:w-1/2 flex flex-col border-b md:border-b-0 md:border-r border-edge overflow-hidden">
                 <div className="forge-caption"><h3>材料库</h3><span>{pickable.length} 种</span></div>
                 <div className="forge-tools">

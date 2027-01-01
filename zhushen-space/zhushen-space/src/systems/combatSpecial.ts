@@ -208,7 +208,7 @@ export function executeSpecial(state:BattleState,id:string,skill:Skill,targetId:
 
 
 /** 进入此处的 dmg 已扣掉护盾。技能源支付从不走受击通道。 */
-export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?:string,execution=false,direct=false) {
+export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?:string,execution=false,direct=false,reduceHit?:(hp:number)=>number) {
   if(!Number.isFinite(dmg) || dmg<=0 || c.curHp<=0 || c.left)return {lost:0,note:''};
   const id=c.id, b=state.initialState[id];
   const passives=b?.specials??[];
@@ -234,6 +234,7 @@ export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?
       ev('manaShield',shield.name,{ep:used});
     }
   }
+  if(reduceHit)dmg=reduceHit(dmg);
   const before=c.curHp;
   let hp=Math.max(0,before-dmg);
   let note='';

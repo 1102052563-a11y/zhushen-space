@@ -41,7 +41,7 @@ import { powerCombat } from './powerSystem';
 import { setPassive } from './setBonus';
 import {
   advanceMarks, finishDebuffs, clearMarks, executeSpecial, recoverLife, specialCosts, specialDamage, specialKit,
-  specialLog, specialTarget, specialTickText,
+  specialLog, specialTarget, specialTickText, isPassiveAbility,
 } from './combatSpecial';
 import { applyDuelStatus, extraTemplate, isStatusTag, removeStatuses, statusTargetIds, type StatusPrediction } from './combatStatus';
 import { getMiefaCombat } from './miefaRuntime';
@@ -63,6 +63,10 @@ import {
   smithStrike, smithPierce, smithPierced, smithMitigate, smithDefend, smithRiposte, smithCanWard, smithWard,
   smithReflect, smithBeginTurn, smithEndTurn, smithLayerTotal, smithStopPush,
 } from './smithCombat';
+import {
+  ENCHANT_HIT, ENCHANT_FEED, enchantImmune, acceptSupply, canFeed, enchantDefend, enchantHit, enchantKit, enchantMitigate,
+  enchantPierce, enchantStart, enchantTurnEnd, payEnchant,
+} from './enchantCombat';
 export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
@@ -288,7 +292,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
       maxHp, maxEp, initHp: effectiveResource(g.hp, g.maxHp, maxHp), initEp: effectiveResource(g.mp, g.maxMp, maxEp),
       // 被动 = 技能/天赋 + 装备&镶嵌宝石的高阶战斗属性(暴击/暴伤/破甲/减伤) + 宝石套装被动（后二者此前从不生效，是"宝石效果不生效"根因）+ 装备套装被动 + 幸运暴击
-      ...smithKit(equippedFull), ...smithTags(b1kit),
+      ...smithKit(equippedFull), ...smithTags(b1kit), ...enchantKit(equippedFull),
       passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(b1kit), equipmentPassive(equippedFull)), setPassive(equippedFull)), attrs.luck),
       triggers: aggregateTriggers([...b1kit, ...equippedFull.filter(it => it.numeric?.mvu)]), ...specialKit(b1kit,equippedFull),
     };
@@ -340,6 +344,10 @@ export function assembleBattle(
   if (Object.values(blocks).some(b=>b.miefaInput||b.molianInput)) blocks={...blocks};
   const ids = Object.keys(blocks);
   const participants: Record<string, Combatant> = {};
+  if(blocks.B1?.enchantKit && (ids.some(id=>id.startsWith('MP_')) || ['connecting','connected'].includes(useMp.getState().status))){
+    blocks={...blocks,B1:{...blocks.B1}};
+    delete blocks.B1.enchantKit;
+  }
   const agiInitMult = bfNum(ctx.battlefieldAffixes, 'agiInitMult');   // 战场词缀：先攻敏捷贡献倍率
   const battleId = `battle_${Date.now()}`;
   const hasMiefa=ids.some(id=>!!blocks[id].miefaInput);
@@ -361,6 +369,7 @@ export function assembleBattle(
       id, side: b.side, initiative: rollInitiative(b, agiInitMult, seeded(`${battleId}|init|${id}`)),   // 先攻种子化：同局同 id 可复现
       curHp: b.initHp ?? b.maxHp, curEp: b.initEp ?? b.maxEp, curShield: 0, maxShield: 0,
       ...(!b.isTransient && !id.startsWith('MP_') ? smithStart(b,id) : {}),
+      ...(id==='B1'&&b.side==='player'&&!b.isTransient ? enchantStart(b) : {}),
       status: [], cooldowns: {},
       ...(ctx.rules ? {poise: 100, maxPoise: 100} : {}),
       ...(id==='B1' && !b.isTransient && !b.miefaInput && b.molianInput?.eligible && b.molianInput.nodes.includes('A0') &&
@@ -618,7 +627,7 @@ function reducedDamage(c: Combatant, amount: number): number {
 }
 
 /* 对参战者扣 HP 或讨伐护甲，遵守锁血(完全不掉)/不死(保底1)。返回实扣值 + 说明文案 */
-function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false,direct=false): { lost: number; note: string } {
+function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false,direct=false,reduceHit?:(hp:number)=>number): { lost: number; note: string } {
   let division='';
   if (!execution) dmg = reducedDamage(c, dmg);
   if (!execution && dmg>0 && state.alchemy?.guard===c.id && !statusFlags(c).hpLock && !c.ruleMarks?.some(r=>r.kind==='lock')) {
@@ -628,7 +637,7 @@ function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string,
     state.alchemy.notes.push('凛冬牛头人分担 '+share+' 点伤害');
   }
   if(state.rules && c.raidArmorDamage===undefined) {
-    const hit=specialDamage(state,c,dmg,sourceId,execution,direct);
+    const hit=specialDamage(state,c,dmg,sourceId,execution,direct,reduceHit);
     return division?{...hit,note:division+hit.note}:hit;
   }
   if (dmg <= 0) return { lost: 0, note: '' };
@@ -639,6 +648,7 @@ function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string,
     c.raidArmorDamage += dmg;
     return { lost: dmg, note: '（护甲承受）' };
   }
+  if(reduceHit)dmg=reduceHit(dmg);
   let newHp = c.curHp - dmg, note = '';
   if (f.undying && newHp < 1) { newHp = 1; note = '（不死·残血不灭）'; }
   else if(newHp<1 && direct && !execution && smithCanWard(c)){
@@ -659,12 +669,12 @@ export function hitRecipient(state: BattleState, target: string, attacker: strin
   return p && !p.left && p.curHp > 0 && block && block.side === state.initialState[target]?.side ? guard : target;
 }
 
-function shieldedHit(state: BattleState, target: Combatant, amount: number, source: string, pierce: boolean, priorShield = 0, direct = false) {
+function shieldedHit(state: BattleState, target: Combatant, amount: number, source: string, pierce: boolean, priorShield = 0, direct = false,reduceHit?:(hp:number)=>number) {
   // 已过期的盾只参与点名，不与新一轮领域盾相加，也不会在点名后留给下一次攻击。
   const available = Math.max(target.curShield || 0, priorShield);
   const absorbed = pierce ? 0 : Math.min(available, amount);
   if (absorbed > 0) target.curShield = Math.min(target.curShield || 0, available - absorbed);
-  return { absorbed, ...damageHp(state, target, amount - absorbed, source, false, direct) };
+  return { absorbed, ...damageHp(state, target, amount - absorbed, source, false, direct,reduceHit) };
 }
 
 /** 仅在副本本轮快照内处理。保留点名固定基础伤害，不附加普攻的暴击或额外触发。 */
@@ -916,6 +926,7 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
   const result=resolveAction(opts,intent?.move);
   const actor=result.state.participants[opts.actorId];
   if(actor)smithEndTurn(actor);
+  if(actor?.enchant)enchantTurnEnd(actor,who?.enchant,result.logLines);
   if(actor&&result.state.alchemy)afterAlchemyAction(result.state,opts.actorId,opts.kind,!!result.skipped,
     alchemyTools(result.state,result.logLines,result.defeated),result.logLines);
   if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
@@ -944,6 +955,15 @@ function molianImpact(b:BattleState,source:Combatant,target:Combatant,n:number,n
   if(target.curHp<=0){if(!defeated.includes(target.id))defeated.push(target.id);}
   else log.push(...fireBossPhases(b,target.id));
   return hit.lost;
+}
+
+// 供雷替换该手技能效果，仍由真正的付费雷技支付 EP、消耗行动并进入冷却。
+export function enchantFeedSkill(b:BattleState,a:Combatant,s?:Skill){
+  if(!s?.id || !canFeed(b,a) || a.id.startsWith('MP_') || s.id.startsWith('@') ||
+     isPassiveAbility(s)||isChargeSkill(s)||isDomainSkill(s)||specialTarget(s)||
+     skillElement([s.name,s.skillType,s.damage,s.effect].join(' '))!=='雷')return false;
+  const fee=combatSkillPayment(a,b.initialState[a.id],s,combatPower(b));
+  return !fee.reason && fee.ep>0;
 }
 
 function alchemyFireFactor(state:BattleState,id:string,element:string|null) {
@@ -1027,6 +1047,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   let chargeMult = 1;
   let resBoostMult = 1;   // 资源爆发档（B1 技能付出 numeric.resCost 绑定的能量条消耗 → ×1.3；见下方资源判定）
 
+  const feed=opts.itemId===ENCHANT_FEED && opts.kind==='skill';
+  if(feed && (opts.automatic||targetIds.length!==1||targetIds[0]!=='B1'||
+      !enchantFeedSkill(state,actor,abilities.skills.find(s=>s.id===opts.skillId)))) {
+    return {state,logLines:['本手无法给印箔供雷。'],actorName,defeated,skipped:true};
+  }
   const mf=actor.miefa;
   const contact=new Map<string,MiefaStrike>();
   let movePower=0;
@@ -1134,7 +1159,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       fireTriggers('onDefend', opts.actorId);
       return { state, logLines, actorName, defeated };
     }
-    if (opts.kind === 'defend') { actor.defending = true; const ep = Math.min(actorBlock.maxEp - actor.curEp, Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult')))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，${duel ? '至下次行动前直击伤害' : '本回合承受伤害'}减半，回复 ${ep} 点 EP。`); smithDefend(state,actor,logLines); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
+    if (opts.kind === 'defend') { actor.defending = true; const ep = Math.min(actorBlock.maxEp - actor.curEp, Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult')))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，${duel ? '至下次行动前直击伤害' : '本回合承受伤害'}减半，回复 ${ep} 点 EP。`); enchantDefend(actor); smithDefend(state,actor,logLines); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
     if(scytheBattle && (opts.kind==='flee'||opts.kind==='protect') && interceptMolian(state,actor,opts.kind,logLines))
       return {state,logLines,actorName,defeated};
     if (opts.kind === 'protect') {
@@ -1169,6 +1194,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         : opts.actorId.startsWith('MP_') ? (mpCombatItems[opts.actorId] ?? [])   // 联机来宾道具：房主从注册表读
         : (useNpc.getState().npcs[opts.actorId]?.items ?? []);
       const item = inv.find((i: any) => i.id === opts.itemId) ?? inv.find((i: any) => i.name === opts.itemId);
+      if(item?.enchant)return {state,logLines:['印箔与封签请在工坊装配，不能作为通用道具使用。'],actorName,defeated,skipped:true};
       if(item?.alchemy || alchemyCommand(opts.itemId)){
         if(opts.actorId!=='B1'||!opts.itemId||(!alchemyCommand(opts.itemId)&&opts.itemId!==item?.id)){
           logLines.push('本次无法动用该炼金作品。');
@@ -1269,6 +1295,13 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
           resBoostMult = RES_BOOST_MULT;
           logLines.push(`${actorName} 倾注 ${amount} 点${bar.name}，「${skill.name}」进入爆发态！`);
         }
+        if(feed){
+          const cd=actionCooldown(skill,actorBlock);
+          if(cd>0)actor.cooldowns[skill.id]=cd;
+          actor.lastSkillIds=[skill.id,...(actor.lastSkillIds??[])].slice(0,2);
+          acceptSupply(state,actor,skill.name,ep,logLines);
+          return {state,logLines,actorName,defeated};
+        }
         if (isChargeSkill(skill)) {
           const tt = chargeTurns(skill);
           if (opts.probe) {
@@ -1304,9 +1337,10 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   const magic = isMagicSkill(skill);
   // 战场词缀（P1 环境入数值）：元素通道倍率（雨压火/沼助毒…）+ 护盾获取倍率——previewAction 有同款镜像，改这里必须同步
   const skillText = skill ? `${skill.name ?? ''}${skill.skillType ?? ''}${skill.damage ?? ''}${skill.effect ?? ''}` : '';
-  const env = bfElementMult(state.battlefieldAffixes, conversion || skillText);
-  const elem = conversion || skillElement(skillText);   // 技能元素通道（元素反应 P3 用；与词缀同一嗅探）
-  const envTag = env.mult !== 1 ? `（${env.by}${env.mult > 1 ? '+' : ''}${Math.round((env.mult - 1) * 100)}%）` : '';
+  // 仅一次单目标普攻的原始段有资格。旧制额外段仍按普通伤害，不重复附能或刷格。
+  const ordinary=opts.kind==='attack'&&!skill&&!movePower&&!conversion&&!mf?.issued&&!actor.charging&&targetIds.length===1;
+  let firstStrike=ordinary;
+  const useFoil=ordinary && actor.enchant?.foil && (opts.automatic ? actor.enchant.auto : opts.itemId===ENCHANT_HIT);
   const bfBlock = bfNum(state.battlefieldAffixes, 'blockMult');
   const label = (skill ? '「'+skill.name+'」' : smithMove?.move || mlMove?.name || mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
   if (skill) actor.lastSkillIds = [skill.id, ...(actor.lastSkillIds ?? [])].slice(0, 2);   // 记最近两次施放（敌AI「不连放同技」读取）
@@ -1539,6 +1573,8 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   }
 
   function dealDamage(tidIn: string, e: CombatEffect, hits = 1) {
+    const initial=firstStrike;
+    firstStrike=false;
     const direct=spec.target==='enemy' && selected.length<=1 && e.tag==='deal' &&
       !/不可拦截|强制阶段|处决|必中剧情|环境伤害/.test(skillText);
     const dm=state.participants.B1?.miefa?.daomo;
@@ -1554,6 +1590,11 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     }
     const tc = state.participants[tid]; const tb = state.initialState[tid];
     if (!tc || !tb) return;
+    const charged=initial&&useFoil&&tidIn===targetIds[0]?payEnchant(state,actor,tc,logLines):undefined;
+    const immuneHit=charged && enchantImmune(tc,charged);
+    const elem=charged || conversion || skillElement(skillText);
+    const env=bfElementMult(state.battlefieldAffixes, charged || conversion || skillText);
+    const envTag=env.mult!==1 ? '（'+env.by+(env.mult>1?'+':'')+Math.round((env.mult-1)*100)+'%）':'';
     if(scytheBattle && (tc.molian?.dodge||tc.molian?.clone) && spec.target==='enemy' && selected.length<=1 &&
        interceptMolian(state,tc,'hit',logLines,ml?.locked===tid)){avoided.add(tidIn);return;}
     const defTier = magic ? effCombatStats(tc, tb).mdef : effCombatStats(tc, tb).pdef;
@@ -1567,7 +1608,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       return;
     }
     const tPass: PassiveMod = tb.passive ?? {};   // 守方常驻被动（减伤等）
-    const react = elementReaction(elem, tc);      // 元素反应（P3）：蒸汽×1.25 / 感电触发眩晕
+    const react = elementReaction(immuneHit?null:elem, tc);      // 元素反应（P3）：蒸汽×1.25 / 感电触发眩晕
     const segments = duel ? (e.times ?? 1) : 1;
     const extra = duel ? Math.min(.5, Math.max(0, hits - segments) * .15) : 0;
     const power = ((e.mult ?? 0) * atkTier + (e.flat ?? 0)) * segments * cap * (1 + extra);
@@ -1612,6 +1653,10 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         logLines.push(tb.name + ' 招架成功，卸去 ' + pct + '% 的力道。');
       } else dmg = Math.round(dmg * .75);
     }
+    if(immuneHit){
+      enchantHit(actor,tc,0,0,logLines,true);
+      return;
+    }
     if(pierce>basePierce){
       const ordinary=damagePipeline({...input,pierce:basePierce,rng:undefined});
       const critical=opts.probe?.critical || pipe.crit;
@@ -1643,11 +1688,17 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       dmg=smithMitigate(state,actor,tc,dmg,melee,tidIn,logLines);
       dmg=smithStrike(actor,tc,dmg,smithMove?.move==='破盾重击',logLines);
     }
+    const shieldBefore=tc.curShield;
+    const reduceHit=eligible && tc.enchant?.rune
+      ? (hp:number)=>enchantMitigate(state,tc,hp,shieldBefore,elem,logLines) : undefined;
     const crit = pipe.crit;   // 被动：暴击
     const { absorbed, lost, note } = mlMove?.execute&&dmg>0&&tc.curShield<=0
       ? {...damageHp(state,tc,dmg,opts.actorId,true),absorbed:0}
-      : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce',0,eligible);
-    smithAbsorb(tc,absorbed,logLines);
+      : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce',0,eligible,reduceHit);
+    if(charged)enchantHit(actor,tc,lost,absorbed,logLines);
+    const cut=initial&&eligible&&actor.enchant?.rune?enchantPierce(state,actor,tc,shieldBefore,logLines):0;
+    if(cut>0){addStat(actor,'dealt',cut);addStat(tc,'taken',cut);}
+    smithAbsorb(tc,absorbed+cut,logLines);
     if(eligible){
       smithAfterHit(state,actor,tc,lost,absorbed,elem,logLines);
       smithReflect(tc,amount=>{
@@ -1878,7 +1929,7 @@ function limitedTargets(ids: string[], skill?: Skill): string[] {
   return skill?.numeric?.mvu && n && Number.isInteger(n) && n > 0 ? ids.slice(0, n) : ids;
 }
 
-export function previewTargets(state: BattleState, actorId: string, targetId?: string, skill?: Skill): ActionPreview[] {
+export function previewTargets(state: BattleState, actorId: string, targetId?: string, skill?: Skill, enchant=false): ActionPreview[] {
   const actor = state.participants[actorId], b = state.initialState[actorId];
   if (!actor || !b || actor.left || actor.curHp <= 0 || isDomainSkill(skill)) return [];
   if (skill && (!hasCombatAction(skill, !!state.rules)||blockedMolianSkill(actor.molian,skill))) return [];
@@ -1888,7 +1939,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith)) return ids.flatMap(id => {
+  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -1897,6 +1948,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const chances = b.passive?.critChance ?? 0;
   const simulate = (critical: boolean) => settleAction({
     state, actorId, kind: skill ? 'skill' : 'attack', skillId: skill?.id, targetIds: group ? [] : ids,
+    ...(enchant&&!skill&&{itemId:ENCHANT_HIT}),
     probe: { skill, critical },
   }).state;
   const result = simulate(false);
@@ -1926,7 +1978,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);

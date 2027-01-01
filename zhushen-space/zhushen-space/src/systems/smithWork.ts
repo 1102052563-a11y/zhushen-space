@@ -152,6 +152,7 @@ function checkItem(it: Item, consume: boolean) {
   if (assignedItems().has(it.id)) die('该物品已在工坊投料，请先撤出。')
   if (useEnhance.getState().session?.itemId === it.id) die('请先结束该件装备的强化。')
   if (it.craft?.bricked || /^(?:已)?(?:损毁|报废)$/.test(it.durability?.trim() ?? '')) die('该物已损毁，无法加工。')
+  if (consume && (it.enchant?.rune||it.enchant?.foil||it.enchant?.seal||it.enchant?.packet)) die('请先在附魔工坊退纹或卸箔。')
   if (consume && (it.id === blade() || it.equipSet || it.gems?.length || it.alchemy || it.craft?.corrupted))
     die('本命、套装、腐化及专属物不能作为耗材。副件有宝石时请先取出。')
 }

@@ -9,13 +9,14 @@ import { specialAction } from './combatSpecial';
 import { useItems } from '../store/itemStore';
 import { alchemyCommand, alchemyPlan } from './alchemyCombat';
 import { SMITH_SKILL, smithAction, smithPrompt } from './smithCombat';
+import { ENCHANT_HIT, ENCHANT_FEED, enchantOffer } from './enchantCombat';
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import { captureBackground } from './backgroundTasks';
 import { pickEnemyAction } from './enemyAI';
 import { useCombat, type BattleState, type Side, type CombatActionKind } from '../store/combatStore';
 import {
-  settleAction, advanceTurn, checkEnd, currentActorId, makeActionLog, playerControlled,
+  settleAction, advanceTurn, checkEnd, currentActorId, makeActionLog, playerControlled, enchantFeedSkill, hitRecipient,
   combatPower, localPowerBattle, combatVitals, syncCombatVitals,
 } from './combatEngine';
 import { preparedCombatHand } from './combatPower';
@@ -40,6 +41,16 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   const actor=state.participants[actorId];
   const automatic=!!useCombat.getState().config.autoBattle;
   if(smithPrompt(state))return;
+  if(itemId===ENCHANT_HIT){
+    if(automatic || kind!=='attack' || targetIds.length!==1 || !state.participants[targetIds[0]])return;
+    const offer=enchantOffer(state,actor,state.participants[hitRecipient(state,targetIds[0],actorId)]);
+    if(!offer||offer.reason)return;
+  }
+  if(itemId===ENCHANT_FEED){
+    const skill=useCharacters.getState().characters[actorId]?.skills?.find(s=>s.id===skillId);
+    if(automatic||kind!=='skill'||targetIds.length!==1||targetIds[0]!=='B1'||!enchantFeedSkill(state,actor,skill))return;
+    isStatusCast=true;
+  }
   const smith=kind==='skill' && !!skillId?.startsWith(SMITH_SKILL);
   if(smith){
     const choice=smithAction(state,actor,skillId!,targetIds);
@@ -104,7 +115,8 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
       : smith ? skillId!.slice(SMITH_SKILL.length)
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
-    const narration = alchemical || smith || !!actor.smith?.yieldAttack || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
+    const narration = alchemical || smith || itemId===ENCHANT_FEED || itemId===ENCHANT_HIT ||
+      (st.participants.B1?.enchant?.facts.length??0)>(state.participants.B1?.enchant?.facts.length??0) || !!actor.smith?.yieldAttack || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')
       : describeCombatAction(state, st, actorId, { kind, targetIds, weapon, skillName }, out.logLines);
     const won = checkEnd(st);

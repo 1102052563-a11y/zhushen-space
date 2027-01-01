@@ -145,6 +145,7 @@ export const SUBPROF_TIERS = ['新手', '熟练', '专家', '大师', '宗师'] 
 export interface Recipe {
   alchemyId?: string;
   smithId?: string;
+  enchantId?: string;
   specialty?: 'potency' | 'economy' | 'stability';
   craftSpec?: { inputs: { name: string; qty: number; category?: string; subType?: string; gradeDesc?: string; effect?: string }[] };
   mvuEvoTier?: number;  // MVU 分轮质变已完成的职业档序，旧存档缺省为尚未处理
@@ -554,6 +555,7 @@ export const useCharacters = create<CharacterState>()(
           const previous = recs[rIdx];
           // 旧手填表、正文补图均不能覆盖已公证原方。专精和研究保留原方 ID。
           if (previous?.alchemyId && (recipe.alchemyId !== previous.alchemyId || recipe.id !== previous.id)) return s;
+          if (previous?.enchantId && (recipe.enchantId !== previous.enchantId || recipe.id !== previous.id)) return s;
           if (previous?.smithId && (recipe.smithId !== previous.smithId || recipe.id !== previous.id)) return s;
           const entry: Recipe = { ...previous, ...recipe, id: previous?.id || recipe.id,
             progress: Math.min(100, Math.max(0, recipe.progress ?? previous?.progress ?? 0)),
@@ -580,7 +582,7 @@ export const useCharacters = create<CharacterState>()(
           const target = stripRecipeLabel(recipeName);   // 容忍 bumpRecipe 带「配方：」前缀
           const list = (char.subProfessions ?? []).map((p) => {
             if (!sameProf(p.name, profName)) return p;
-            const recs = (p.recipes ?? []).map((r) => (nameEq(r.name, target) || r.id === recipeName) ? { ...r, progress: Math.min(100, Math.max(0, (r.progress ?? 0) + delta)) } : r);
+            const recs = (p.recipes ?? []).map((r) => !r.enchantId && (nameEq(r.name, target) || r.id === recipeName) ? { ...r, progress: Math.min(100, Math.max(0, (r.progress ?? 0) + delta)) } : r);
             return { ...p, recipes: recs };
           });
           return { characters: { ...s.characters, [charId]: { ...char, subProfessions: list } } };

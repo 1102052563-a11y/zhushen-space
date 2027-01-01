@@ -13,11 +13,12 @@ import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { alchemyCommands, alchemyPlan, alchemyWarning } from '../systems/alchemyCombat';
 import { chooseSmith, smithActions, smithPrompt } from '../systems/smithCombat';
+import { ENCHANT_FEED, ENCHANT_HIT, canFeed, enchantOffer, enchantImmune } from '../systems/enchantCombat';
 import { newLogId } from '../store/combatStore';
 import { useResource } from '../store/resourceStore';
 import { useMp } from '../store/multiplayerStore';
 import { telegraphIntent } from '../systems/enemyAI';
-import { actionTarget, aliveIds, combatPower, combatVitals, hasCombatAction, hitRecipient, effectiveSkillCost, inferItemEffect, isChargeSkill, isDomainSkill, previewTargets, statusForecast, type ActionPreview } from '../systems/combatEngine';
+import { enchantFeedSkill, actionTarget, aliveIds, combatPower, combatVitals, hasCombatAction, hitRecipient, effectiveSkillCost, inferItemEffect, isChargeSkill, isDomainSkill, previewTargets, statusForecast, type ActionPreview } from '../systems/combatEngine';
 import { preparedCombatHand, switchCombatForm } from '../systems/combatPower';
 import { parseCombatSpec, TAG_REGISTRY } from '../systems/combatTags';
 import { isPassiveAbility, specialAction, specialBadges, type SpecialEvent } from '../systems/combatSpecial';
@@ -435,17 +436,18 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const [skillId, setSkillId] = useState<string>('');
   const [itemId, setItemId] = useState<string>('');
   const [safeTarget,setSafeTarget]=useState('');
+  const [armed,setArmed]=useState(false);
   const [targets, setTargets] = useState<string[]>([]);
 
   // 轮到（玩家操控的）当前角色时重置选择
   useEffect(() => {
-    if (myTurn) { setAction('attack'); setSkillId(''); setItemId(''); setTargets([]);setSafeTarget(''); }
+    if (myTurn) { setAction('attack'); setSkillId(''); setItemId(''); setTargets([]);setSafeTarget('');setArmed(false); }
   }, [myTurn, curId, battle.round, battle.turn]);
 
   // 当前出手角色可用的战斗道具（B1 取背包，队友取 NPC 物品；排除装备/已装备/空数量；要有效果或属消耗类）
   const actorItems = useMemo(() => (curId === 'B1' || (mpMode === 'guest' && curId === `MP_${mySeatId}`)) ? playerItems : (npcsMap[curId ?? '']?.items ?? []), [curId, mpMode, mySeatId, playerItems, npcsMap]);
   const usableItems = useMemo(() => actorItems.filter((i: any) =>
-    (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
+    !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
     !i.equipped && (i.quantity ?? 0) > 0 && !/武器|防具|饰品|宝石/.test(i.category ?? '')
     && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? '')) && inferItemEffect(i).kind !== 'none'
   ), [actorItems,curId,battle.alchemy]);
@@ -537,13 +539,18 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const formula=action==='item'&&curId==='B1'&&battle.alchemy&&itemId
     ?alchemyPlan(battle,curId,itemId,target??'',playerItems.find(i=>i.id===itemId),safeTarget):undefined;
   const selectedLock = selectedSkill ? skillLock(selectedSkill, selectedOffer) : formula?.blocked||'';
-  const blocked = !myTurn || stunned || !!charging || apiBusy || !!failure ||
+  const et=curActor?.enchant;
+  const actual=action==='attack'&&target?battle.participants[hitRecipient(battle,target,curId)]:undefined;
+  const offer=curActor&&et?.foil?enchantOffer(battle,curActor,actual,reserved):undefined;
+  const infuse=!!offer&&armed&&action==='attack';
+  const feeding=curActor && canFeed(battle,curActor);
+  const blocked = (infuse&&!!offer?.reason) || !myTurn || stunned || !!charging || apiBusy || !!failure ||
     (action === 'skill' && (!selSkill || !!selectedLock)) ||
     (action === 'item' && ((!selItem && !command) || !!selectedLock)) || (needsTarget && !target);
   const previewing = !blocked && (action === 'attack' || selectedSkill && !isDomain);
   const forecasts = duel && previewing ? statusForecast(battle, curId, target, selectedSkill) : [];
   const previews = previewing && !selectedOffer
-    ? previewTargets(battle, curId, target, selectedSkill)
+    ? previewTargets(battle, curId, target, selectedSkill,infuse)
     : [];
   const pv = previews[0];
   const nextFoe = foes.find(id => battle.order.indexOf(id) >= battle.turn) ?? foes[0];
@@ -598,9 +605,16 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
     if (blocked) return;
     const ids=target?[target]:[];
     if(safeTarget && formula?.omit.includes(safeTarget))ids.push(safeTarget);
-    onPlayerAction(action, ids, selectedSkill?.id, action === 'item' ? itemId : undefined);
+    onPlayerAction(action, ids, selectedSkill?.id, action === 'item' ? itemId : infuse ? ENCHANT_HIT : undefined);
   }
   function skip() { if (myTurn) onPlayerAction('defend', []); }
+  function allowAuto(yes:boolean) {
+    const c=useCombat.getState();
+    if(c.battle!==battle||!et?.foil||!myTurn||autoOn||apiBusy||failure||mpMode||!curId)return;
+    const next=structuredClone(battle);
+    next.participants[curId].enchant!.auto=yes;
+    c.setBattle(next);
+  }
   const forgeChoice=smithPrompt(battle);
   const forgeMoves=curActor?smithActions(battle,curActor):[];
   function replyForge(accept:boolean) {
@@ -745,6 +759,14 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
               )}
               <EndStats battle={battle} />
+              {battle.participants.B1?.enchant && (
+                <details className="text-xs text-teal-200">
+                  <summary className="cursor-pointer">附魔实录 · {battle.training?'演练不扣格':'本场已结'}</summary>
+                  {battle.participants.B1.enchant.facts.map((f,i)=><div key={i}>{battle.participants.B1.enchant?.[f.kind]?.name} · {f.detail}</div>)}
+                  {!battle.participants.B1.enchant.facts.length&&<div>本场没有触发附魔。</div>}
+                  {!battle.training&&battle.participants.B1.enchant.foil&&<div>临时战斗格离场清空，委托封格保留。</div>}
+                </details>
+              )}
               {!!battle.participants.B1?.smith?.facts.length && (
                 <details className="text-xs text-amber-200">
                   <summary className="cursor-pointer">工艺实录 · {battle.participants.B1.smith.facts.length} 条{battle.training?'（演练不记入履历）':''}</summary>
@@ -803,6 +825,38 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {et && !apiBusy && !autoOn && !failure && (
+                <div className="space-y-1 rounded border border-teal-800/60 bg-teal-950/20 px-2 py-1 text-xs text-teal-100">
+                  {et.rune && <div>{et.rune.name} · {et.spent?'本场已触发':et.guard?'守势就绪':'器纹待命'}</div>}
+                  {et.foil&&offer&&<>
+                    <div>{et.foil.name} · {offer.element} · 战斗 {et.remaining} 格 · 封存 {et.foil.held} 格
+                    {' '}{et.window?'余导还可接雷 '+et.window+' 回合，手动队友可供雷':''}</div>
+                    {action==='attack'?<div className="flex flex-wrap items-center gap-2">
+                      <button aria-pressed={infuse} disabled={!infuse&&!!offer.reason}
+                        className={'rounded px-2 py-1.5 disabled:opacity-50 '+(infuse?'bg-teal-200 text-teal-950':'bg-teal-800')}
+                        onClick={()=>setArmed(!infuse)}>{infuse?'取消附能':'本次附能'} · {offer.ep} EP</button>
+                      <span>{offer.reason || (actual&&enchantImmune(actual,offer.element)?'承伤者免疫，命中仍扣格！':
+                        infuse?'已计入普攻预览，命中扣一格':'仅随本次普攻，未命中只耗 EP')}</span>
+                    </div>:<div>仅单目标普通攻击可附能。</div>}
+                    <details>
+                      <summary className="cursor-pointer text-teal-300">战斗格{battle.training?'演练不消耗':'离场清空'} · 自动使用{et.auto?'已开启':'关闭'}</summary>
+                      <label className="inline-flex items-center gap-2 py-1">
+                        <input type="checkbox" checked={!!et.auto} onChange={ev=>allowAuto(ev.target.checked)}/>
+                        仅本场自动普攻允许消耗战斗格，不用封存格
+                      </label>
+                    </details>
+                  </>}
+                </div>
+              )}
+              {feeding && !apiBusy && !autoOn && !failure && (
+                <div className="rounded border border-teal-700 px-2 py-1 text-xs text-teal-100">
+                  可牺牲本手雷技供雷，照常扣 EP、进入冷却，不造成伤害。
+                  {activeSkills.filter(s=>enchantFeedSkill(battle,curActor,s)).map(s=><button key={s.id}
+                    disabled={epShort(s)} className="m-1 rounded bg-teal-800 px-2 py-1.5 disabled:opacity-40"
+                    onClick={()=>onPlayerAction('skill',['B1'],s.id,ENCHANT_FEED)}>供雷 · {s.name} · {epNeedNow(s)} EP</button>)}
+                  {!activeSkills.some(s=>enchantFeedSkill(battle,curActor,s))&&'暂无可用的付费雷技。'}
+                </div>
+              )}
               {curActor?.smith && !apiBusy && !autoOn && !failure && (
                 <details className="rounded border border-amber-800/50 bg-amber-950/20 px-2 py-1 text-xs text-amber-100">
                   <summary className="cursor-pointer">锻造工艺 · {curActor.smith.pieces.map(p=>p.effect).join('、')}

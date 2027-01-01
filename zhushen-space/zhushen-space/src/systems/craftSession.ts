@@ -105,6 +105,7 @@ function openWorkshop(regen: boolean) {
   checkLearned(C.session);
   const quote = validateAlchemy(C.session);
   const stock = validateMaterials(craftMaterials(C.session.inputs), false);
+  if ([...stock.keys()].some(it => it.enchant?.rune || it.enchant?.foil || it.enchant?.seal || it.enchant?.packet)) throw Error('请先在附魔工坊卸箔、退纹。成品印箔请在附魔工坊使用。');
   if (C.session.modeId === 'inscribe' && [...stock.keys()].some(it =>
     ['武器', '防具', '饰品'].includes(it.category) && it.quantity !== 1)) {
     throw Error('附魔本体必须是单件装备，请先整理背包。');
@@ -367,6 +368,7 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
     const original = useItems.getState().items.find(it => it.id === base.itemId);
     if (original?.quantity !== 1 || original.subType !== base.subType) throw Error('附魔本体已变化，请重新选取。');
   }
+  if (sess.inputs.some(x=>{const e=useItems.getState().items.find(i=>i.id===x.itemId)?.enchant;return e?.rune||e?.foil||e?.seal||e?.packet}))throw Error('本体已附魔，请重新核对。');
   const consumed = craftMaterials(sess.inputs.filter(x => x !== base));
   const stock = validateMaterials(consumed, false);
   const spentEp = alchemyEnergy(sess);
