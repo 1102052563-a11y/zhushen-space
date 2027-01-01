@@ -1,4 +1,4 @@
-import { useItems, ITEM_CATEGORIES, type ItemCategory, type CurrencyWallet, type InventoryItem } from '../store/itemStore';
+import { useItems, ITEM_CATEGORIES, type ItemCategory, type CurrencyWallet, type InventoryItem, heldMechanism } from '../store/itemStore';
 import { useNpc, type NpcOwnedItem } from '../store/npcStore';
 import { reportFacilityOutcome } from './facilityBridge';
 import { useDm, type DmDeal, type DmDealItem, type DmThread } from '../store/dmStore';
@@ -68,6 +68,8 @@ function addToNpcBag(npcId: string, item: DmDealItem, fromPlayerName: string, sr
     enhanceLevel: src?.enhanceLevel, equipSet: src?.equipSet,
     sockets: src?.sockets, gems: src?.gems, gemSlot: src?.gemSlot, gemAttr: src?.gemAttr, gemSet: src?.gemSet,
     numeric: src?.numeric,
+    ...(src?.mechanic && { mechanic:src.mechanic }),
+    ...(src?.mechPart && { mechPart:src.mechPart }),
     addedAt: Date.now(),
   };
   if (!rec) throw Error('交易对象不存在。');
@@ -114,6 +116,7 @@ export function settleDmDeal(thread: DmThread, deal: DmDeal): DmSettleResult {
   if (deal.giveItem) {
     const it = findPlayerItem(items.items, deal.giveItem);
     if (!it || it.locked || it.archived) return { ok: false, error: '原物品已改变、被锁定或无法唯一确认，请重新选择。' };
+    if (heldMechanism(it)) return {ok:false,error:'请先从机械工坊卸挂或撤回驻站。'};
     if (it.equipped) return { ok: false, error: `「${it.name}」正装备中，请先卸下再交易` };
     const need = Math.max(1, deal.giveItem.qty || 1);
     if (!Number.isSafeInteger(it.quantity) || it.quantity < need) return { ok: false, error: `「${it.name}」数量不足：需 ${need}，现有 ${it.quantity}` };

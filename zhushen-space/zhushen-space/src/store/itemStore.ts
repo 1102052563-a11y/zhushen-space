@@ -332,6 +332,9 @@ export interface SocketedGem {
 }
 
 export interface InventoryItem {
+  mechanic?: import('../systems/mechanicTypes').MechMachine;
+  mechPart?: import('../systems/mechanicWorkParts').MechPart;
+  mechMount?: string;  // 已挂外件对应的机械工号，卸挂时双向解除
   alchemy?: import('../systems/alchemyTypes').AlchemyProduct;
   enchant?: import('../systems/enchantTypes').EnchantGear;
   jewel?: import('../systems/jewelWorkTypes').JewelMark;
@@ -549,7 +552,12 @@ export const ITEM_STACK_LIMIT = 9999;
 // 正文、商店和导入共用入口。不能用一个任意大的数量让客户端无界地创建新行。
 export const MAX_ITEM_GAIN = ITEM_STACK_LIMIT * 1000;
 
+export function heldMechanism(it?: ItemGain) {
+  return !!(it?.mechMount || it?.mechanic?.mount || it?.mechanic?.stationed);
+}
+
 function stackKey(it: ItemGain): string | undefined {
+  if (it.mechanic || it.mechPart || it.mechMount) return;
   if (!it.name?.trim() || !isStackableCat(it.category) || it.category === '载具' || it.equipped ||
       it.locked || it.archived || it.exchangeCost || it.acquisition === '世界专属兑换' ||
       it.settlementChestId || it.molianBinding || it.smith || it.enchant || it.jewel ||
@@ -575,6 +583,11 @@ export function canStackItems(a: ItemGain, b: ItemGain): boolean {
 export function stackItemGain(items: InventoryItem[], item: ItemGain, nextId: (rows: InventoryItem[]) => string,
   canFill: (existing: InventoryItem) => boolean = () => true): InventoryItem[] {
   let remaining = item.quantity ?? 1;
+  if (item.mechanic || item.mechPart || item.mechMount) {
+    const uid = item.mechanic?.uid || item.mechPart?.uid;
+    if (remaining !== 1 || uid && items.some(i => i.mechanic?.uid === uid || i.mechPart?.uid === uid))
+      throw Error('机械实物只允许单件入库，同一工号不能重复领取');
+  }
   const stackable = isStackableCat(item.category) && item.category !== '载具';
   if (!Number.isSafeInteger(remaining) || remaining <= 0 || (stackable && remaining > MAX_ITEM_GAIN))
     throw Error('入库数量不是正整数或超过单次分组上限');
@@ -695,6 +708,11 @@ export const useItems = create<ItemState>()(
           if (it.id !== id) return it;
           const next = { ...it, ...patch };
           if (it.forgeName?.locked) { next.name = it.name; next.forgeName = it.forgeName; }
+          if(it.mechanic || it.mechPart || it.mechMount) {
+            next.id=it.id;
+            next.quantity=it.quantity;
+            next.category=it.category;
+          }
           if(isBoundScythe(it)) {
             // 允许耐久、穿戴和强化，阻止解锁、改号、转移、拆分或抹掉传承绑定。
             Object.assign(next,{id:it.id,name:it.name,category:it.category,quantity:1,locked:true,
@@ -706,7 +724,8 @@ export const useItems = create<ItemState>()(
         }) })),
 
       removeItem: (id) => {
-        if(isBoundScythe(get().items.find(it=>it.id===id)))return;
+        const row = get().items.find(it=>it.id===id);
+        if(isBoundScythe(row)||heldMechanism(row))return;
         markAccountedRemoval(id);   // 经官方方法移除（多为交易/赠予等主动转出）→ 登记，看门狗不误捞
         set((s) => {
           const it = s.items.find((x) => x.id === id);
@@ -721,7 +740,7 @@ export const useItems = create<ItemState>()(
       consumeItem: (id, quantity) =>
         set((s) => {
           const it0 = s.items.find((x) => x.id === id);
-          if(isBoundScythe(it0))return s;
+          if(isBoundScythe(it0)||heldMechanism(it0))return s;
           if (it0) { try { itemConsume(it0.name, it0.gradeDesc, quantity); } catch { /* 物品影子记账失败绝不阻断 */ } }
           return {
             items: s.items.flatMap((it) => {
@@ -737,7 +756,8 @@ export const useItems = create<ItemState>()(
 
       // 移入「最近删除」回收站：从背包移除 + 记下删除回合与原因（解除装备态，恢复时不占槽）；表头去重保最近，封顶 100
       binItem: (item, info) => {
-        if(isBoundScythe(get().items.find(it=>it.id===item.id)))return;
+        const row = get().items.find(it=>it.id===item.id);
+        if(isBoundScythe(row)||heldMechanism(row))return;
         markAccountedRemoval(item.id);   // 进最近删除也登记（与 binIds 双保险，防 recentlyDeleted 单回合溢出 100 时漏判）
         set((s) => {
           logItemEvent(s.itemTurn, info?.kind === 'used' ? '消耗/使用' : '销毁/丢失', item.name, info?.reason);
@@ -754,7 +774,7 @@ export const useItems = create<ItemState>()(
       // 批量移入回收站：玩家在储存空间勾选多件后一次性删除（锁定/装备件由调用方先剔除）。
       // 一次 set 完成，避免逐件调 binItem 触发 N 次持久化写入（100+ 件时明显卡顿）。
       binItems: (items, info) => {
-        const bound=new Set(get().items.filter(isBoundScythe).map(it=>it.id));
+        const bound=new Set(get().items.filter(it=>isBoundScythe(it)||heldMechanism(it)).map(it=>it.id));
         const list = (items ?? []).filter(it=>it && !bound.has(it.id));
         if (list.length === 0) return;
         for (const it of list) markAccountedRemoval(it.id);
@@ -813,7 +833,7 @@ export const useItems = create<ItemState>()(
       clearBag: () => {
         let removed = 0;
         set((s) => {
-          const kept = s.items.filter((it) => it.equipped || it.locked || it.archived || it.tactical);   // 已装备/已锁定/不常用空间(収納) 都保留
+          const kept = s.items.filter((it) => it.equipped || it.locked || it.archived || it.tactical || heldMechanism(it));   // 已装备/已锁定/不常用空间(収納) 都保留
           removed = s.items.length - kept.length;
           return { items: kept };
         });

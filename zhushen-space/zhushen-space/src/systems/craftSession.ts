@@ -106,6 +106,10 @@ function openWorkshop(regen: boolean) {
   const C = useCraft.getState();
   if (C.session.phase === 'generating') throw Error('本次合成还在生成中。');
   checkLearned(C.session);
+  for (const input of C.session.inputs) {
+    const it = useItems.getState().items.find(x => x.id === input.itemId);
+    if (it?.mechanic || it?.mechPart || it?.mechMount) throw Error('机械与配件请在机械工坊处理，外接装备须先卸挂。');
+  }
   const quote = validateAlchemy(C.session);
   const stock = validateMaterials(craftMaterials(C.session.inputs), false);
   if ([...stock.keys()].some(protectJewelMaterial))throw Error('宝石工艺品请在宝石工坊处理，装备请先取下工艺石和托座。');
@@ -363,6 +367,10 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   if (sess.modeId === 'suit' && !sess.pendingSet) throw Error('套装定义缺失，请重新生成。');
   if (!sess.quality || sess.pending.length !== sess.quality.outputCount) throw Error('产物数量不符，请重新生成。');
   checkLearned(sess);
+  for (const input of sess.inputs) {
+    const it = useItems.getState().items.find(x => x.id === input.itemId);
+    if (it?.mechanic || it?.mechPart || it?.mechMount) throw Error('机械或外接关系已变化，请重新核对工单。');
+  }
   validateAlchemy(sess);
   if (sess.learned && !sess.alchemyQuote && sess.quality.tier !== 'fail' && sess.pending[0]?.name !== productOf(sess.learned.recipe))
     throw Error('配方与成品不符，请重新生成。');

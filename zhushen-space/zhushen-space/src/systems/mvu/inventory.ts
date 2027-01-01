@@ -139,7 +139,7 @@ const itemKeys = {
   affixLevel: '_词缀结算等级', awakenLv: '_觉醒阶数', ascendLv: '_进阶次数', craft: '_工艺', equipSet: '_锻造套装',
   sockets: '_镶嵌孔', gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装',
   image: '_有图片', numeric: '_数值', addedAt: '_加入时间', exchangeCost: '_世界兑换实付',
-} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId' | 'molianBinding' | 'alchemy' | 'smith' | 'enchant' | 'jewel'>, string>;
+} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId' | 'molianBinding' | 'alchemy' | 'smith' | 'enchant' | 'jewel' | 'mechanic' | 'mechPart' | 'mechMount'>, string>;
 
 function itemView(it: InventoryItem) {
   const values = Object.fromEntries(Object.entries(itemKeys).filter(([key])=>key !== 'tactical' || it.tactical).map(([key, name]) => [name, detail(it[key as keyof InventoryItem]) ?? '']));
@@ -149,6 +149,7 @@ function itemView(it: InventoryItem) {
   return {
     ...values, ...(it.jewel ? {_宝石工艺:'工艺实物，仅可按事实扣减或备注，属性、工艺号与数量上限只读。'} : {}), ...(it.forgeName?.locked ? { _真名已锁定: true } : {}), ...(it.effectDetail ? { _补充说明: show(it.effectDetail) } : {}),
     数量: it.quantity, 已锁定: !!it.locked, 已装备: !!it.equipped,
+    ...(it.mechanic || it.mechPart || it.mechMount ? { _机械实物: it.mechMount ? '已挂载，先回工坊卸件' : '机械操作由工坊及战斗结算，只读工号与机况' } : {}),
     ...(isBrokenDurability(it.durability) ? { _破损: true } : {}),
     槽位: slotOf(it), 标签: Array.isArray(it.tags) ? it.tags.map(show) : [], 条件加成: !!it.condBonus, _有图片: !!it.image, _已收纳: !!it.archived,
     _镶嵌孔: isEquippableCategory(it.category) ? socketsOf(it) : it.sockets ?? 0, _嵌入宝石: detail(it.gems ?? []),
@@ -265,6 +266,10 @@ function itemPatch(p: ItemFields, source?: InventoryItem, removal?: Removal): Pa
   if (source) {
     check(!source.locked, '已锁定物品只读');
     if (source.forgeName?.locked && p.名称 !== undefined) check(p.名称 === source.name, '真名已锁定，保留原装备名');
+    if (source.mechanic || source.mechPart || source.mechMount)
+      check(Object.keys(p).every(k => k === '备注' || (k === '耐久' && !!source.mechMount) ||
+        (k === '数量' && removal === 'transferred' && p.数量 === 0 && !source.mechMount && !source.mechanic?.mount && !source.mechanic?.stationed)),
+        '机械实物不可改写、消耗或复制，移交前请先卸挂、撤回驻站');
     if(source.jewel)check(Object.keys(p).every(k=>k==='数量'||k==='备注')&&(p.数量??0)<=source.quantity,
       '工艺实物只能按事实消耗或备注，改造请使用宝石工坊');
     if (p.耐久 && source.durability) {

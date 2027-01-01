@@ -96,6 +96,8 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
   const updateItem  = useItems((s) => s.updateItem);
   const territoryUnlocked = useTerritory((s) => s.unlocked);
   const bound = isBoundScythe(item);
+  const serial = item.mechanic?.uid || item.mechPart?.uid;
+  const linked = item.mechMount || item.mechanic?.mount || item.mechanic?.stationed;
   const current = () => useItems.getState().items.find(it => it.id === item.id);
   // 背包 → 领地仓库：整件存入（携带完整快照，取出无损），再从背包移除
   const depositToTerritory = () => {
@@ -195,6 +197,12 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
         <div className="item-body flex-1 overflow-y-auto p-4 space-y-4">
 
           {bound && <p className="text-xs text-amber-300 leading-relaxed">{SCYTHE_LOCK} 可正常装备和卸下。</p>}
+          {serial && <Field label="机械工坊">
+            <div>工号 {serial}</div>
+            {item.mechanic && <div>{item.mechanic.maker} 制 · 余电 {item.mechanic.power} · 机况 {item.mechanic.condition} / 3</div>}
+            <div>可在合成工坊的机械工单中整备。</div>
+          </Field>}
+          {linked && <Field label={item.mechanic?.stationed ? '正在驻站' : '机械挂载'}>{linked} · 先卸挂或交接才可转移。</Field>}
           {/* 物品展示与图片操作*/}
           <ItemImageBlock item={item} onUpdate={(patch) => updateItem(item.id, patch)} />
 
@@ -480,7 +488,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             }}>{vaultLocked() ? '专属箱封锁' : '存入专属箱'}</button>
           </>}
           {/* 放入/移出「不常用空间」（收纳·仅未装备物品；主背包列表将隐藏已收纳物品）*/}
-          {!item.equipped && (
+          {!item.equipped && (!linked || item.archived) && (
             <button
               onClick={() => { updateItem(item.id, { archived: !item.archived, tactical: false }); onClose(); }}
               className={`flex items-center gap-1 px-3 py-1.5 border rounded-lg text-sm font-mono transition-colors ${
@@ -493,7 +501,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
           )}
 
           {/* 存入领地仓库（领地已开辟、未装备未锁定时可用；整摞转入领地仓库并从背包移除）*/}
-          {territoryUnlocked && !item.equipped && (
+          {territoryUnlocked && !item.equipped && !linked && (
             <button
               onClick={depositToTerritory}
               className="flex items-center gap-1 px-3 py-1.5 border rounded-lg text-sm font-mono transition-colors border-edge text-dim hover:border-amber-400/40 hover:text-amber-400"
@@ -505,7 +513,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
 
           </>}
           {/* 编辑/保存 */}
-          <button
+          {!serial && !linked && <button
             data-item-action="primary" onClick={editing ? saveEdit : () => setEditing(true)}
             className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-sm font-mono transition-colors ${
               editing
@@ -515,11 +523,11 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
           >
             <Ico d={editing ? ICO_SAVE : ICO_EDIT} size={15}/>
             {editing ? '保存' : '编辑物品'}
-          </button>
+          </button>}
 
           </>}
           {/* 删除（装备中不可删除，需先卸下）*/}
-          {!bound && canDiscard(item) && (
+          {!bound && !linked && canDiscard(item) && (
             <button
               onClick={() => { if (discardInventoryItem(item)) onClose(); }}
               className="p-1.5 rounded-lg text-dim/40 hover:text-blood transition-colors"

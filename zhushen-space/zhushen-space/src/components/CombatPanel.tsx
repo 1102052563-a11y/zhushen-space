@@ -12,6 +12,7 @@ import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { alchemyCommands, alchemyPlan, alchemyWarning } from '../systems/alchemyCombat';
+import { MechanicCombat } from './MechanicCombat';
 import { chooseSmith, smithActions, smithPrompt } from '../systems/smithCombat';
 import { ENCHANT_FEED, ENCHANT_HIT, canFeed, enchantOffer, enchantImmune } from '../systems/enchantCombat';
 import { newLogId } from '../store/combatStore';
@@ -447,7 +448,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   // 当前出手角色可用的战斗道具（B1 取背包，队友取 NPC 物品；排除装备/已装备/空数量；要有效果或属消耗类）
   const actorItems = useMemo(() => (curId === 'B1' || (mpMode === 'guest' && curId === `MP_${mySeatId}`)) ? playerItems : (npcsMap[curId ?? '']?.items ?? []), [curId, mpMode, mySeatId, playerItems, npcsMap]);
   const usableItems = useMemo(() => actorItems.filter((i: any) =>
-    !i.jewel && !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
+    !i.mechanic && !i.mechPart && !i.jewel && !i.enchant && (!i.alchemy || (curId==='B1' && !!battle.alchemy)) &&
     !i.equipped && (i.quantity ?? 0) > 0 && !/武器|防具|饰品|宝石/.test(i.category ?? '')
     && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? '')) && inferItemEffect(i).kind !== 'none'
   ), [actorItems,curId,battle.alchemy]);
@@ -759,6 +760,10 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
               )}
               <EndStats battle={battle} />
+              {battle.mechanic?.used&&<div className="rounded bg-sky-950/30 p-2 text-xs text-sky-100">
+                <b>机械实录 · {battle.mechanic.name} · 余电 {battle.mechanic.power} · 机况 {battle.mechanic.condition}/3</b>
+                {battle.mechanic.facts.slice(-6).map((line,i)=><div key={i}>{line}</div>)}
+              </div>}
               {!!battle.participants.B1?.jewel?.facts.length && <div className="rounded bg-cyan-950/30 p-2 text-xs text-cyan-100">
                 <b>宝石实录</b>{battle.participants.B1.jewel.facts.map((f,i)=><div key={i}>{f.detail}</div>)}
               </div>}
@@ -828,6 +833,8 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {battle.mechanic&&curId==='B1'&&!mpMode&&!apiBusy&&!failure&&!autoOn&&
+                <MechanicCombat battle={battle} send={(id,cmd)=>onPlayerAction('item',[id],undefined,cmd)} />}
               {curActor?.jewel && !battle.raid && !mpMode && !apiBusy && !failure &&
                 <div className="space-y-1 rounded border border-cyan-800/60 bg-cyan-950/20 px-2 py-1 text-xs text-cyan-100">
                 {curActor.jewel.guard&&<div>{curActor.jewel.guard.name} · {curActor.jewel.guard.ally?'挡潮 · '+(battle.initialState[curActor.jewel.guard.ally]?.name||'同伴未出战'):'护身'} · {curActor.jewel.guarded?'本场已触发':'余伤达两成时抵去至多 '+curActor.jewel.guard.delta}</div>}

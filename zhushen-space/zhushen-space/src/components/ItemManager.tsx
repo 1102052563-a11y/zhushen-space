@@ -51,6 +51,8 @@ function CurrencyPanel() {
 }
 
 function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): void; onDelete(): void }) {
+  const serial = item.mechanic?.uid || item.mechPart?.uid;
+  const tied = item.mechMount || item.mechanic?.mount || item.mechanic?.stationed;
   const [deleting, setDeleting] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const broken = isBrokenDurability(item.durability);
@@ -60,6 +62,8 @@ function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): v
       <span>{item.category}</span>{item.equipped && <em>已装备</em>}<code>{item.id}</code>
     </div>
     <h4>{item.name}<span>× {item.quantity}</span></h4>
+    {serial && <small>机械工号 {serial.slice(-8)} · 到机械工坊操作</small>}
+    {tied && <small>{item.mechanic?.stationed ? '驻站中 · '+tied : '已挂载 · '+tied.slice(-8)}</small>}
     {item.gradeDesc && <small>{item.gradeDesc}</small>}
     {item.effect && <button className="ie-effect" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{item.effect}</button>}
     {!!item.tags?.length && <div className="ie-tags">{item.tags.map(t => <span key={t}>{t}</span>)}</div>}
@@ -69,15 +73,15 @@ function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): v
         <button className="ie-btn" onClick={() => setDeleting(false)}>取消</button>
         <button className="ie-btn ie-remove" onClick={onDelete}>确认删除</button>
       </> : <>
-        {item.quantity > 0 && !isLoanItem(item) && !isBoundScythe(item) && <button className="ie-btn"
+        {item.quantity > 0 && !serial && !tied && !isLoanItem(item) && !isBoundScythe(item) && <button className="ie-btn"
           onClick={() => runStateTransaction('背包使用', () => useItems.getState().consumeItem(item.id, 1))}>使用 ×1</button>}
         {item.equipped ? <button className="ie-btn ie-accent" onClick={() => useItems.getState().unequipItem(item.id)}>卸下</button> :
           isEquippableCategory(item.category) && <button className="ie-btn ie-accent" disabled={broken}
             onClick={() => useItems.getState().equipItem(item.id, pickEquipSlot(item, useItems.getState().items))}>
             {broken ? '待修复' : '装备'}
           </button>}
-        {isLoanItem(item) ? <span>本局借入</span> : isBoundScythe(item) ? <span>{SCYTHE_LOCK}</span> : <>
-        <button className="ie-btn ie-push" onClick={onEdit}>编辑</button>
+        {isLoanItem(item) ? <span>本局借入</span> : isBoundScythe(item) ? <span>{SCYTHE_LOCK}</span> : tied ? <span>先卸挂或撤回</span> : <>
+        {!serial&&<button className="ie-btn ie-push" onClick={onEdit}>编辑</button>}
         <button className="ie-btn ie-delete" title="删除" aria-label={'删除' + item.name} onClick={() => setDeleting(true)}><GameGlyph name="trash" /></button>
         </>}
       </>}

@@ -116,6 +116,10 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
 
 export function settleSubProfTraining(name: string, points: number, pay: Pay) {
   return runStateTransaction('副职业进修', () => {
+    if (sameProf(name,'机械师')) {
+      const state = useSubProfTree.getState().progress.B1?.mechanic;
+      if (state?.version!==1 || !state.enrolled || state.pause) throw Error('请先在副职业界面登记或恢复机械研习');
+    }
     if (sameProf(name,'宝石工艺')) {
       const state = useSubProfTree.getState().progress.B1?.jewel;
       if (state?.version!==1 || state.pause) throw Error('请先在副职业界面登记或恢复宝石研习');

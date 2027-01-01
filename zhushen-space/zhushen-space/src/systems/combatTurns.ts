@@ -8,6 +8,7 @@ import { MIEFA_PREFIX, miefaMoves } from './miefaCombatActions';
 import { specialAction } from './combatSpecial';
 import { useItems } from '../store/itemStore';
 import { alchemyCommand, alchemyPlan } from './alchemyCombat';
+import { isMechOrder, mechOrderIssue } from './mechanicCombat';
 import { SMITH_SKILL, smithAction, smithPrompt } from './smithCombat';
 import { ENCHANT_HIT, ENCHANT_FEED, enchantOffer } from './enchantCombat';
 import { useNpc } from '../store/npcStore';
@@ -58,7 +59,17 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
     isStatusCast=!choice.attack;
   }
   const d=actor?.miefa?.daomo;
+  const mechanical=isMechOrder(itemId);
+  if(mechanical){
+    if(mechOrderIssue(state,actorId,kind,targetIds,itemId!,automatic))return;
+    isStatusCast=true;
+  }
   const item=kind==='item'&&itemId&&actorId==='B1'?useItems.getState().items.find(it=>it.id===itemId):undefined;
+  if(kind==='item' && itemId && !mechanical){
+    const items=actorId==='B1'?useItems.getState().items:useNpc.getState().npcs[actorId]?.items;
+    const row=items?.find(i=>i.id===itemId)??items?.find(i=>i.name===itemId);
+    if(row&&(('mechanic' in row&&row.mechanic)||('mechPart' in row&&row.mechPart)))return;
+  }
   const alchemical=kind==='item'&&!!itemId&&(alchemyCommand(itemId)||!!item?.alchemy);
   if(alchemical && alchemyPlan(state,actorId,itemId!,targetIds[0],item,targetIds[1]).blocked)return;
   if(d && kind==='flee' && (d.trapped??0)>actor.miefa!.steps)return;
@@ -115,7 +126,7 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
       : smith ? skillId!.slice(SMITH_SKILL.length)
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
-    const narration = alchemical || smith || itemId===ENCHANT_FEED || itemId===ENCHANT_HIT ||
+    const narration = mechanical || out.logLines.some(line=>line.startsWith('【机械】')) || alchemical || smith || itemId===ENCHANT_FEED || itemId===ENCHANT_HIT ||
       (st.participants.B1?.jewel?.facts.length??0)>(state.participants.B1?.jewel?.facts.length??0) ||
       (st.participants.B1?.enchant?.facts.length??0)>(state.participants.B1?.enchant?.facts.length??0) || !!actor.smith?.yieldAttack || out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')

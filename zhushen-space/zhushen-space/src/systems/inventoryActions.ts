@@ -1,8 +1,8 @@
-import { useItems, type InventoryItem } from '../store/itemStore';
+import { useItems, type InventoryItem, heldMechanism } from '../store/itemStore';
 import { isLoanItem } from './mpExchangeGuard';
 
 export function canDiscard(item: InventoryItem) {
-  return !item.locked && !item.equipped && !isLoanItem(item);
+  return !item.locked && !item.equipped && !isLoanItem(item) && !heldMechanism(item);
 }
 
 /** 丢弃按整摞处理。确认弹窗期间可能发生结算，绝不拿旧快照替换实时库存。 */

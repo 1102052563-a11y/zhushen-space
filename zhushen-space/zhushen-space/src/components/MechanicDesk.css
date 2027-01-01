@@ -1,0 +1,84 @@
+.mech-veil{
+ position:fixed;inset:0;z-index:95;display:grid;place-items:center;padding:12px;background:rgb(1 6 13/.8);backdrop-filter:blur(5px)
+}
+.mech{
+ --mc-ink:#ebeff5;--mc-dim:#abbcd0;--mc-edge:#324153;--mc-tint:#edc186;--mc-panel:#101c29;
+ background:#0a121d;color:var(--mc-ink);width:min(960px,100%);height:min(90dvh,930px);min-height:0;min-width:0;display:flex;flex-direction:column;
+ border:1px solid var(--mc-edge);border-radius:16px;overflow:hidden;box-shadow:0 20px 80px #0009;font-size:14px;line-height:1.65;
+ overflow-wrap:anywhere;text-align:left
+}
+.mech [data-route=b]{--mc-tint:#efc081}
+.mech [data-route=s]{--mc-tint:#7ddcd5}
+.mech [data-route=r]{--mc-tint:#a5caff}
+.mech > header,.mech > nav{border-bottom:1px solid var(--mc-edge);padding:10px 18px;background:var(--mc-panel);flex-shrink:0}
+.mech > header strong{font-size:17px;display:block}
+.mech > header small{color:var(--mc-dim)}
+.mech > main{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--mc-edge) transparent;flex:1;padding:18px}
+.mech > main > *{flex-shrink:0}
+.mech :is(h2,h3,h4){font-weight:650;color:var(--mc-ink);line-height:1.4;margin:0}
+.mech h2{font-size:21px}
+.mech h3{font-size:16px}
+.mech small,.mech-note{font-size:13px;color:var(--mc-dim)}
+.mech-money,.mech-mark,.mech article small,.mech summary{color:var(--mc-tint)}
+.mech summary{cursor:pointer}
+.mech-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.mech-col{display:flex;flex-direction:column;gap:12px}
+.mech :is(div,section,article,fieldset,label,details){min-width:0}
+.mech-grow{flex:1}
+.mech-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,238px),1fr));gap:12px;align-items:stretch}
+.mech-card,.mech-intro{border:1px solid var(--mc-edge);border-radius:12px;background:var(--mc-panel);padding:16px}
+.mech-intro{padding:23px;background:linear-gradient(110deg,#192f40,#142434 60%,#352d25);border-color:#41515e}
+.mech-intro h2{margin:5px 0 9px;color:#ffe0af;font-size:23px}
+.mech-intro p{max-width:620px}
+.mech article[data-route]{box-shadow:inset 0 2px var(--mc-tint)}
+.mech article p{margin:0}
+.mech :where(button,input:not([type=checkbox]):not([type=radio]),select,textarea){
+ background:#101c2b;color:var(--mc-ink);border:1px solid #405167;border-radius:8px;padding:7px 11px;max-width:100%;min-width:0;
+ font:inherit;font-size:13px;line-height:1.5;min-height:36px
+}
+.mech :is(button,select){cursor:pointer}
+.mech :is(button,input,textarea,select):focus-visible{outline:2px solid #8de3ed;outline-offset:2px}
+.mech button:not(:disabled):hover{border-color:var(--mc-tint)}
+.mech :is(button[aria-pressed=true],.mech-on){background:#2d343d;border-color:var(--mc-tint);color:var(--mc-tint)}
+.mech button.mech-main{background:var(--mc-tint);border-color:var(--mc-tint);color:#141b22;font-weight:700}
+.mech :disabled{opacity:.54;cursor:not-allowed}
+.mech fieldset:disabled :disabled{opacity:1}
+.mech :is(input[type=checkbox],input[type=radio]){accent-color:#edc186;vertical-align:middle}
+.mech :is(select,textarea,input:not([type=checkbox]):not([type=radio])){background:#0a1420}
+.mech label{display:block;color:#ccdaeb}
+.mech label :is(select,textarea,input:not([type=checkbox]):not([type=radio])){display:block;width:100%;margin-top:4px}
+.mech textarea{resize:vertical}
+.mech-feedback{background:#172f39;color:#b4e6df;padding:10px 14px;border-left:3px solid #76c8be}
+.mech-book{display:grid;grid-template-columns: minmax(190px,35%) minmax(0,1fr);gap:14px;align-items:start}
+.mech-shelf{display:grid;gap:6px;grid-template-columns:1fr}
+.mech-shelf button{display:flex;gap:6px;flex-wrap:wrap;text-align:left;align-items:center;justify-content:space-between}
+.mech-shelf button span{font-weight:600}
+.mech-line{height:5px;border-radius:5px;background:#263749;overflow:hidden}
+.mech-line i{display:block;height:100%;background:var(--mc-tint)}
+.mech .mech-row > input[type=search]{flex:1;min-width:min(210px,100%)}
+.mech :where(button,input,select,textarea){touch-action:manipulation}
+.mech details[open] > summary{margin-bottom:9px}
+.mech .mech-card > .mech-row + .mech-row{margin-top:7px}
+.mech-shelf button[aria-pressed=true] small{color:inherit}
+@media (max-width:680px){
+ .mech-veil{padding:0}
+ .mech{height:100dvh;border:none;border-radius:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+ .mech > main{padding:12px}
+ .mech > header,.mech > nav{padding:7px 10px}
+ .mech > nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ .mech > header strong{font-size:15px}
+ .mech-money{display:none}
+ .mech select[aria-label="机械指令目标"]{flex:1 1 100%}
+ .mech-card,.mech-intro{padding:12px}
+ .mech-book{grid-template-columns:1fr}
+ .mech-shelf{display:flex;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:3px 1px 7px}
+ .mech-shelf button{flex-shrink:0;flex-direction:column;gap:1px;align-items:flex-start}
+ .mech :is(button,select){min-height:40px;padding:8px}
+ .mech :is(input:not([type=checkbox]):not([type=radio]),textarea){font-size:16px}
+}
+@media (max-height:530px){
+ .mech > header,.mech > nav{padding:4px 8px}
+ .mech > header small{display:none}
+ .mech > nav{display:flex;flex-wrap:nowrap;overflow-x:auto}
+ .mech > nav button{flex-shrink:0}
+}

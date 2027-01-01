@@ -68,6 +68,8 @@ import {
   enchantPierce, enchantStart, enchantTurnEnd, payEnchant,
 } from './enchantCombat';
 import { jewelKit, jewelStart, jewelMitigate, jewelPierce } from './jewelCombat';
+import { prepareMechanic, isMechOrder, mechOrderIssue, mechNextAction, finishMechAction, applyMechOrder,
+  mechAdjust, mechMitigate, mechPierce, mechEscape, mechContact, type MachineHit } from './mechanicCombat';
 export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
@@ -429,8 +431,11 @@ export function assembleBattle(
   const first = order[0];
   const firstSide = first ? participants[first].side : 'player';
   const alchemy=blocks.B1?.side==='player'&&!blocks.B1.isTransient&&!ids.some(id=>id.startsWith('MP_'))?alchemyFight():undefined;
+  const mechanic=!ids.some(id=>id.startsWith('MP_'))&&!['connecting','connected'].includes(useMp.getState().status)
+    ?prepareMechanic(blocks):undefined;
   return {
     ...(alchemy?{alchemy}:{}),
+    ...(mechanic?{mechanic}:{}),
     active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : ctx.training ? {training:true}:{}),
     stage: playerControlled(first, firstSide, manualAlly) ? 'awaiting_player' : 'awaiting_npc',
     round: 1, turn: 0, order, participants, initialState: blocks,
@@ -869,6 +874,7 @@ export function tickRoundStart(state: BattleState): void {
 /* 道具战斗效果：关键词推断（炸弹→伤害、毒瓶→DoT、丹药→回血、药剂→回蓝/增益、护身符→护盾、解毒丹→解控） */
 export interface ItemEffect { kind: 'damage' | 'dot' | 'heal' | 'restoreEp' | 'shield' | 'buff' | 'cleanse' | 'none'; amount: number; aoe: boolean; toEnemy: boolean; name: string; grade: number }
 export function inferItemEffect(item: any): ItemEffect {   // 导出：敌人 AI「濒死吃药」复用同一判定（单一来源）
+  if(item?.mechanic||item?.mechPart)return {kind:'none',amount:0,aoe:false,toEnemy:false,name:item.name,grade:0};
   if(item?.alchemy){
     const kind=alchemyKind(item);
     return {kind,amount:0,aoe:false,toEnemy:kind==='damage',name:item.alchemy.id,grade:gradeToNum(item.gradeDesc)};
@@ -918,6 +924,11 @@ type ActionOptions = {
 
 export function settleAction(opts: ActionOptions): SettleOutcome {
   const who=opts.state.participants[opts.actorId];
+  if(isMechOrder(opts.itemId)){
+    const reason=mechOrderIssue(opts.state,opts.actorId,opts.kind,opts.targetIds,opts.itemId!,opts.automatic);
+    if(reason)return {state:structuredClone(opts.state),actorName:opts.state.initialState[opts.actorId]?.name??opts.actorId,
+      logLines:[reason],defeated:[],skipped:true};
+  }
   const intent=who?.miefa?.daomo && opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX)
     ?checkDaomo(opts.state,who,opts.skillId.slice(MIEFA_PREFIX.length),opts.targetIds,opts.itemId,opts.automatic):undefined;
   const stale=who?.miefa?.daomo && !intent && opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX)
@@ -927,6 +938,7 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
       logLines:[intent?.reason|| (stale?'该招式已过期。':'独守尚须面对一轮追兵。')],defeated:[],skipped:true};
   const result=resolveAction(opts,intent?.move);
   const actor=result.state.participants[opts.actorId];
+  if(actor&&result.state.mechanic)finishMechAction(result.state,opts.state,actor,opts.itemId,!!result.skipped,result.logLines);
   if(actor)smithEndTurn(actor);
   if(actor?.enchant)enchantTurnEnd(actor,who?.enchant,result.logLines);
   if(actor&&result.state.alchemy)afterAlchemyAction(result.state,opts.actorId,opts.kind,!!result.skipped,
@@ -994,6 +1006,22 @@ function alchemyTools(state:BattleState,log:string[],defeated:string[]) {
   };
 }
 
+// 机械只借用普通物攻与防御通道。不会施加武器命中效果或触发第二次反击。
+function machineHit(b:BattleState,log:string[],defeated:string[]):MachineHit{
+  return (id,scale,label,shell)=>{
+    const owner=b.participants.B1, target=b.participants[id], block=b.initialState.B1, other=b.initialState[id];
+    const power=combatPower(b), atk=combatStats(owner,block,power).patk;
+    const damage=damagePipeline({base:atk,atkTier:atk,defTier:combatStats(target,other,power).pdef,
+      duelSource:b.rules?block:undefined,targetDefending:target.defending,dmgTakenPct:other.passive?.dmgTakenPct});
+    const raw=Math.round(damage.dmg*scale);
+    if(!shell){molianImpact(b,owner,target,raw,label,false,log,defeated);return;}
+    const cut=Math.min(target.curShield,raw);
+    target.curShield-=cut;
+    addStat(owner,'dealt',cut);addStat(target,'taken',cut);noteMaxHit(b,owner.id,id,cut,label);
+    log.push(label+'扣除 '+other.name+' 外壳 '+cut+'，未伤本体。');
+  };
+}
+
 function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActions').MiefaMove): SettleOutcome {
   const state: BattleState = structuredClone(opts.probe ? { ...opts.state, log: [] } : opts.state);
   const duel = state.rules === 'duel-v2';
@@ -1008,6 +1036,8 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
   const logLines: string[] = [];
   const defeated: string[] = [];
   if (!actor || !actorBlock) return { state, logLines, actorName, defeated, skipped: true };
+  if(state.mechanic)mechNextAction(state,actor,logLines);
+  let mechContacted=false;
   const power = combatPower(state);
   const effCombatStats = (c: Combatant, b: CombatStatBlock) => combatStats(c, b, power);
 
@@ -1173,6 +1203,7 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       logLines.push(`${actorName} 挺身护住 ${state.initialState[tgt]?.name ?? tgt}，${duel ? '至下次行动前' : '本回合'}替其挡下来袭。`);
       return { state, logLines, actorName, defeated };
     }
+    if(opts.kind==='flee'&&state.mechanic&&mechEscape(state,actor,logLines))return {state,logLines,actorName,defeated};
     if (opts.kind==='flee' && state.alchemy?.pursuit===actor.id) {
       delete state.alchemy.pursuit;
       logLines.push('死亡爪截住 '+actorName+'，本次撤退失败。');
@@ -1196,7 +1227,12 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
         : opts.actorId.startsWith('MP_') ? (mpCombatItems[opts.actorId] ?? [])   // 联机来宾道具：房主从注册表读
         : (useNpc.getState().npcs[opts.actorId]?.items ?? []);
       const item = inv.find((i: any) => i.id === opts.itemId) ?? inv.find((i: any) => i.name === opts.itemId);
+      if(isMechOrder(opts.itemId)){
+        applyMechOrder(state,opts.itemId!,opts.targetIds[0],machineHit(state,logLines,defeated),logLines);
+        return {state,logLines,actorName,defeated};
+      }
       if(item?.jewel)return {state,logLines:['工艺宝石需要镶嵌后才能使用。'],actorName,defeated,skipped:true};
+      if(item?.mechanic||item?.mechPart)return {state,logLines:['请通过出勤机专用指令操作机械。'],actorName,defeated,skipped:true};
       if(item?.enchant)return {state,logLines:['印箔与封签请在工坊装配，不能作为通用道具使用。'],actorName,defeated,skipped:true};
       if(item?.alchemy || alchemyCommand(opts.itemId)){
         if(opts.actorId!=='B1'||!opts.itemId||(!alchemyCommand(opts.itemId)&&opts.itemId!==item?.id)){
@@ -1692,10 +1728,12 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
       dmg=smithStrike(actor,tc,dmg,smithMove?.move==='破盾重击',logLines);
     }
     const shieldBefore=tc.curShield;
-    const reduceHit=eligible && (tc.enchant?.rune||state.participants.B1?.jewel?.guard)
+    if(eligible&&state.mechanic)dmg=mechAdjust(state,actor,tc,dmg,!opts.automatic,logLines);
+    const reduceHit=eligible && (tc.enchant?.rune||state.participants.B1?.jewel?.guard||state.mechanic)
       ? (hp:number)=>{
           const left=tc.enchant?.rune?enchantMitigate(state,tc,hp,shieldBefore,elem,logLines):hp;
-          return jewelMitigate(state,tc,left,targetIds.length===1,logLines);
+          const rest=jewelMitigate(state,tc,left,targetIds.length===1,logLines);
+          return state.mechanic?mechMitigate(state,tc,rest,melee&&direct&&!/背刺|背后/.test(skillText),logLines):rest;
         } : undefined;
     const crit = pipe.crit;   // 被动：暴击
     const { absorbed, lost, note } = mlMove?.execute&&dmg>0&&tc.curShield<=0
@@ -1704,6 +1742,13 @@ function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActio
     if(charged)enchantHit(actor,tc,lost,absorbed,logLines);
     let cut=initial&&eligible&&actor.enchant?.rune?enchantPierce(state,actor,tc,shieldBefore,logLines):0;
     if(initial&&eligible&&actor.jewel?.pierce)cut+=jewelPierce(state,actor,tc,absorbed,logLines);
+    if(eligible&&state.mechanic){
+      cut+=mechPierce(state,actor,tc,absorbed,logLines);
+      if(actor.side==='enemy'&&(lost+absorbed>0||dmg>0&&shieldBefore<=0)){
+        mechContact(state,actor,tc,label,machineHit(state,logLines,defeated),logLines,!mechContacted);
+        mechContacted=true;
+      }
+    }
     if(cut>0){addStat(actor,'dealt',cut);addStat(tc,'taken',cut);}
     smithAbsorb(tc,absorbed+cut,logLines);
     if(eligible){
@@ -1946,7 +1991,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return ids.flatMap(id => {
+  if (!state.rules && !state.mechanic && !Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -1985,7 +2030,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.rules === 'duel-v2' || state.mechanic || Object.values(state.participants).some(p=>p.miefa||p.molian||p.smith||p.enchant||p.jewel)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);

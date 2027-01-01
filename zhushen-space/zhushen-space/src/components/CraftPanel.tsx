@@ -19,6 +19,8 @@ import { useGame } from '../store/gameStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useCharacters } from '../store/characterStore';
 import { tiersForPieces } from '../systems/equipSets';
+import { MechanicDesk } from './MechanicDesk';
+import { mechActive } from '../systems/mechanic';
 import { JewelDesk } from './JewelDesk';
 import { jewelActive } from '../systems/jewel';
 import { EnchantDesk } from './EnchantDesk';
@@ -145,6 +147,9 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const issue = learnedIssue(session, items);
 
   const [showAll, setShowAll] = useState(false);
+  const [mc,setMc] = useState(false);
+  useSubProfTree(s=>s.progress.B1?.mechanic);
+  const hasMech=mechActive()||items.some(i=>!!i.mechanic);
   const [jw,setJw] = useState(false);
   useSubProfTree(s=>s.progress.B1?.jewel);
   const [ench, setEnch] = useState(false);
@@ -230,6 +235,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
 
   const generating = busy || session.phase === 'generating';
   const preview = session.phase === 'preview' && !!session.pending;
+  if (mc && hasMech) return <MechanicDesk fromWorkshop back={()=>setMc(false)} close={onClose}/>;
   if (jw && jewelActive()) return <JewelDesk fromWorkshop back={()=>setJw(false)} close={onClose}/>;
   if (ench && enchantActive()) return <EnchantDesk fromWorkshop back={()=>setEnch(false)} close={onClose}/>;
   if (smith && smithActive()) return <SmithDesk fromWorkshop back={() => setSmith(false)} close={onClose} />;
@@ -244,6 +250,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
         <div data-sheet-head="" className="px-4 py-3 border-b border-edge bg-panel flex flex-wrap gap-2 items-center justify-between">
           <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="craft" /> 合成工坊</h2>
           <div className="flex flex-wrap items-center gap-2 min-w-0 ml-auto text-[12px]">
+            {hasMech && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setMc(true)}>{mechActive()?'机械工坊':'机械整备'}</button>}
             {jewelActive() && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setJw(true)}>宝石工坊</button>}
             {enchantActive() && session.phase==='idle' && <button className="craft-book-button" onClick={()=>setEnch(true)}>附魔工坊</button>}
             {smithActive() && session.phase === 'idle' && <button className="craft-book-button" onClick={() => setSmith(true)}>锻造师工坊</button>}
@@ -337,6 +344,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
             /* 选料台 */
             <fieldset aria-label="投料与合成" disabled={generating} data-learned={!!target} className="forge-workspace min-w-0 h-full flex flex-col md:flex-row overflow-hidden">
               {/* 左：背包选料 */}
+              {session.modeId==='artifice' && hasMech && session.phase==='idle' && <button type="button" className="craft-book-button" onClick={()=>setMc(true)}>按工号整备</button>}
               {session.modeId==='inscribe' && <p className="text-xs p-2 text-amber-200 md:max-w-28">自由铭刻 · 瑕疵可能降档，确认失败将损失本体。{enchantActive()?'确定图纸请用附魔工坊。':''}</p>}
               <div className="forge-materials md:w-1/2 flex flex-col border-b md:border-b-0 md:border-r border-edge overflow-hidden">
                 <div className="forge-caption"><h3>材料库</h3><span>{pickable.length} 种</span></div>

@@ -1,6 +1,6 @@
 import { useTrade, TRADE_MAX_LISTINGS, type TradeListing } from '../store/tradeStore';
 import { gameStorage } from '../platform/gameStorage';
-import { useItems } from '../store/itemStore';
+import { useItems, heldMechanism } from '../store/itemStore';
 import { isLoanItem } from './mpExchangeGuard';
 import { useNpc } from '../store/npcStore';
 import { materializeTradedNpc, npcToSnapshotRaw } from './assistApply';
@@ -232,6 +232,15 @@ function assertNever(_m: never): void { /* 仅用于穷尽性检查；运行时�
 // qty = 上架数量（部分上架：只挂 n 件，剩余留背包）。clamp 到 1..库存。
 function listItem(item: any, qty: number, price: number, currency: string, note: string) {
   if (!item || isLoanItem(item)) return false;
+  const live = useItems.getState().items.find(x=>x.id===item.id);
+  if (heldMechanism(live) || heldMechanism(item)) {
+    useTrade.setState({error:'机械尚未交接，请先撤回驻站或解除挂载。'});
+    return false;
+  }
+  if ((item.mechanic || item.mechPart || live?.mechanic || live?.mechPart) && (live!==item || live?.quantity!==1 || live.locked || live.archived)) {
+    useTrade.setState({error:'请从背包重新选取未锁定、工号唯一的机械实物。'});
+    return false;
+  }
   const max = Math.max(1, Math.floor(Number(item.quantity) || 1));
   const n = Math.min(max, Math.max(1, Math.floor(Number(qty) || 1)));
   const token = 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

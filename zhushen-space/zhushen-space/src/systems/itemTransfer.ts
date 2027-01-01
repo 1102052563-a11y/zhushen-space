@@ -1,4 +1,4 @@
-import { useItems, ITEM_CATEGORIES, type ItemCategory } from '../store/itemStore';
+import { useItems, ITEM_CATEGORIES, type ItemCategory, type InventoryItem, heldMechanism } from '../store/itemStore';
 import { useNpc, type NpcOwnedItem } from '../store/npcStore';
 import { isLoanItem } from './mpExchangeGuard';
 
@@ -8,6 +8,12 @@ import { isLoanItem } from './mpExchangeGuard';
    与 dmTrade.ts 的交易转账互不相干：这里是玩家在 NPC 详情页主动「给/取」。 */
 
 export interface TransferResult { ok: boolean; error?: string; name?: string }
+
+// NPC 储物沿用相同的单件堆叠规则。只传成机和拆下的原件，不传装备外接关系。
+function serialParts(src: InventoryItem | NpcOwnedItem) {
+  const { mechanic, mechPart } = src as InventoryItem;
+  return { ...(mechanic && { mechanic }), ...(mechPart && { mechPart }) };
+}
 
 function normCat(c?: string): ItemCategory {
   const s = (c || '').trim();
@@ -28,10 +34,13 @@ export function movePlayerItemToNpc(npcId: string, playerItemId: string): Transf
   const src = items.items.find((it) => it.id === playerItemId);
   if (!src) return { ok: false, error: '在你的储存空间里找不到该物品' };
   if (isLoanItem(src)) return { ok: false, error: '借入装备仅供本局穿戴，无法转交。' };
+  if (heldMechanism(src)) return {ok:false, error:'请先从机械工坊卸挂或撤回驻站。'};
+  if ((src.mechanic || src.mechPart) && (src.locked || src.archived || src.quantity!==1)) return {ok:false, error:'请核对实物工号、单件数量和锁定状态。'};
   if (src.equipped) return { ok: false, error: `「${src.name}」正装备中，请先到「⚔ 装备」卸下再转移` };
   const qty = Math.max(1, src.quantity || 1);
 
   const owned: NpcOwnedItem = {
+    ...serialParts(src),
     id: newNpcItemId(npcId, rec.items ?? []),
     name: src.name,
     category: src.category,
@@ -75,6 +84,7 @@ export function moveNpcItemToPlayer(npcId: string, npcItemId: string): TransferR
   const qty = Math.max(1, src.quantity || 1);
 
   items.addItem({
+    ...serialParts(src),
     name: src.name,
     category: normCat(src.category),
     gradeDesc: src.gradeDesc,

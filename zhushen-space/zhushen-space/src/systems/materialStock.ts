@@ -5,6 +5,11 @@ import { isBoundScythe } from './molianBinding';
 
 /** 选材和结算使用同一条件，避免把不可扣的库存计入可用量。 */
 export function isMaterialAvailable(it: InventoryItem, allowEquipped = false): boolean {
+  return !it.mechanic && !it.mechPart && !it.mechMount && stockUnlocked(it, allowEquipped);
+}
+
+// 机械工坊复核工号和挂载关系后才可操作，其他工坊不得消耗已装件。
+export function stockUnlocked(it: InventoryItem, allowEquipped = false): boolean {
   return !!it.id && Number.isSafeInteger(it.quantity) && it.quantity > 0 &&
     !it.locked && !it.archived && (allowEquipped || !it.equipped) && !isBoundScythe(it) && !isLoanItem(it) &&
     !useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length;
