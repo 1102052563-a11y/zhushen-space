@@ -1,5 +1,6 @@
 import { ROUTES, type MiefaAction, type MiefaContext, type MiefaRoute, type MiefaState } from './miefa';
 import { CHAPTERS, PATHS } from './miefaCatalog';
+import { daomoLessons } from './daomoLessons';
 
 const levels = [10,20,30,40,50,56,60,65,80,85,95,110,185,215];
 const challenges = [
@@ -20,7 +21,7 @@ const challenges = [
 ];
 const branchKeys = Object.keys(ROUTES) as MiefaRoute[];
 export const qingLabels = ['燃能初醒',...CHAPTERS.map(c => c.target)];
-export const branchLabel = (s:MiefaState) => s.route ? ROUTES[s.route] : '尚未择道';
+export const branchLabel = (s:MiefaState) => s.route === 'daomo' && s.daomo?.awake && s.corruption <= 70 ? '刀魔〔清醒〕' : s.route ? ROUTES[s.route] : '尚未择道';
 export function miefaLessons(s:MiefaState, c:MiefaContext):MiefaAction[] {
   const out:MiefaAction[]=[];
   const node=(id:string)=>s.nodes.includes(id);
@@ -43,6 +44,7 @@ export function miefaLessons(s:MiefaState, c:MiefaContext):MiefaAction[] {
       apply:x=>{
         if(material)x.traits['同阶样本']--;
         x.qStage=next; x.qing=Math.max(x.qing,levels[next-1]);
+        if(next===1)x.traits['关停练习']=1;
         if(next===7)x.form='绝影刃';
         if(next===8)x.form='灭法';
         if(next===9)x.form='震爆';
@@ -63,7 +65,7 @@ export function miefaLessons(s:MiefaState, c:MiefaContext):MiefaAction[] {
       trial:'在封印装置中稳定控制一次刀魔能量。只确认一个载体，失败不扣任何物品。',
       apply:x=>{x.vessel=v;x.done.push('vessel')}});
   }
-  if(s.vessel==='sealed'&&s.route!=='shimo'&&s.weapon&&node('A4'))row({id:'toBlade',group:spirit,title:'转入本命武器',desc:'将暂存的魔灵转入已绑定武器，开放魔刃的学习条件。',apply:x=>{x.vessel='blade'}});
+  if(s.vessel==='sealed'&&s.route!=='shimo'&&s.choice.seal!=='封禁'&&s.weapon&&node('A4'))row({id:'toBlade',group:spirit,title:'转入本命武器',desc:'将暂存的魔灵转入已绑定武器，开放魔刃的学习条件。休眠和消化期限保留。',apply:x=>{x.vessel='blade'}});
   if(node('D2')){
     drill('control',spirit,'压制魔灵','在外放或内吞状态下抓住魔灵反噬前兆，完成三次释放和收束。',need(5));
     drill('devour',spirit,'承载不灭本源','验证起源级以上武器或等效封印、内吞承载资格。试演吞噬不灭本源并完成消化。',need(7));
@@ -75,7 +77,9 @@ export function miefaLessons(s:MiefaState, c:MiefaContext):MiefaAction[] {
     drill('container',spirit,'本源容器 · 回收','寻回遗失的专属容器，接入战场回收。已收本源不能重复发奖。',need(7),x=>{x.traits['容器容量']=80});
     if(s.traits['容器容量'])drill('container2',spirit,'修复本源容器','恢复容器的损毁部分，提升容量到150。',need(10),x=>{x.traits['容器容量']=150});
   }
+  out.push(...daomoLessons(s,c));
   for(const r of branchKeys){
+    if(r==='daomo'&&s.route!=='daomo')continue;
     const a=PATHS[r],name=a.name;
     if(!s.route){
       if(r==='jizhi'&&s.early&&!done('found'))continue;
@@ -96,12 +100,12 @@ export function miefaLessons(s:MiefaState, c:MiefaContext):MiefaAction[] {
     }
     if(s.route!==r)continue;
     const entered=node(r+'.R2');
-    if(entered)drill(r+'.mid','主道精研',name+' · 应用',a.mid,need(6));
+    if(entered)drill(r+'.mid','主道精研',name+' · 应用',r==='daomo'?'连续两次遭挡，抢攻前回鞘。下一轮复演两刀实接、斩压打断蓄力，击杀不能替代。':a.mid,need(6));
     if(node(r+'.R3'))drill(r+'.final','主道精研',name+' · 逆境',a.final,need(7));
     if(r==='shimo'&&node(r+'.R5')&&s.vessel!=='full')
       row({id:'full',group:'主道精研',title:'老灭法 · 完全内吞',desc:'将低线处决提高至15%。保留触碰换位。',danger:'彻底吞噬魔灵，失去封禁、独立魔刃与外放资格，不能靠洗点逆转。',trial:'通过老灭法以身为饵的牢笼试炼。',apply:x=>{x.vessel='full';x.choice.seal='内吞'}});
   }
-  if(s.route!=='jizhi'&&(s.early||s.route)&&!done('found')){
+  if(s.route!=='jizhi'&&s.route!=='daomo'&&(s.early||s.route)&&!done('found')){
     row({id:'found',title:'自创极之影',group:path,cost:'魂能结晶 ×24',desc:'由断魂影独立开创极之影。保留修行档案，旧道能力退出实战，改修核心刀术。',
       lock:need(13)||(s.route!=='duanhun'||!node('duanhun.R5')?'需已成型的断魂影':s.crystals<24?'结晶不足':!node('A1')?'需刀术专精':''),
       trial:'获得无上体质的资格，融合技法并证明能够越过绝对极限。',

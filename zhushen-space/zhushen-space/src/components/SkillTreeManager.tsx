@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSkillTree, type NodeGrants } from '../store/skillTreeStore';
 import { MOLIAN_TREE_ID } from '../systems/molian';
+import { MIEFA_TREE_ID } from '../systems/miefaTree';
+import { useVisibleSkillTrees } from './useVisibleSkillTrees';
 import { useCharacters } from '../store/characterStore';   // 读主角技能/天赋栏 → 挂到节点
 import { validateTree, autoLayout, defaultCost, attrDeltaText, treeBounds, SKILLTREE_TUNING, clampRanksToMaxRank } from '../systems/skillTree';
 import { TIERS } from '../systems/derivedStats';
@@ -34,7 +36,7 @@ function download(name: string, data: string) {
 }
 
 export default function SkillTreeManager() {
-  const trees = useSkillTree((s) => s.trees);
+  const { trees } = useVisibleSkillTrees();
   const activeId = useSkillTree((s) => s.progress['B1']?.activeTreeId);   // 主角当前生效的技能树 id（订阅→切换即刷新徽标）
   const b1Skills = useCharacters((s) => s.characters['B1']?.skills ?? []);   // 主角技能栏（供节点「从主角技能选」）
   const b1Traits = useCharacters((s) => s.characters['B1']?.traits ?? []);   // 主角天赋栏
@@ -124,7 +126,7 @@ export default function SkillTreeManager() {
   };
   const doValidate = () => { if (tree) { const v = validateTree(tree); setValid({ errors: v.errors, warnings: v.warnings }); flash(v.ok ? '校验通过' : `${v.errors.length} 个错误`); } };
   const setActive = () => {
-    if (!tree || tree.id === MOLIAN_TREE_ID) return;
+    if (!tree || tree.id === MOLIAN_TREE_ID || tree.id === MIEFA_TREE_ID) return;
     const v = validateTree(tree);
     if (!v.ok) { setValid({ errors: v.errors, warnings: v.warnings }); flash('有错误，无法启用：' + v.errors[0]); return; }
     st.setActiveTree('B1', tree.id); flash(`已设为主角当前技能树：${tree.title || tree.profession}`);
@@ -223,7 +225,7 @@ export default function SkillTreeManager() {
       if (t.id === MOLIAN_TREE_ID) throw new Error('魔镰传承使用内置编号，请在技能树界面选择主修。');
       st.upsertTree(t); setEditId(t.id); setSelId(undefined); setPickIds(new Set());
       // 同名自建树只保存模板。生成或浏览不能替玩家选定魔镰。
-      if (prof !== '魔镰' && t.profession !== '魔镰') st.setActiveTree('B1', t.id);
+      if (prof !== '魔镰' && t.profession !== '魔镰' && t.id !== MIEFA_TREE_ID) st.setActiveTree('B1', t.id);
       const activated = useSkillTree.getState().progress.B1?.activeTreeId === t.id;
       const filled = t.nodes.filter((n) => n.grants?.skill || n.grants?.trait).length;
       const missing = skillNodes.length - mergedCnt;
@@ -385,7 +387,8 @@ export default function SkillTreeManager() {
         onSelect={id => { setEditId(id); setSelId(undefined); setValid(null); setMsg(''); }}
         onTitle={title => tree && st.updateTreeMeta(tree.id, { title })}
         onNew={newTree} onImport={() => fileRef.current?.click()} onExport={exportTree}
-        onDelete={delTree} onValidate={doValidate} onActivate={tree?.id === MOLIAN_TREE_ID ? undefined : setActive} />
+        onDelete={delTree} onValidate={doValidate} onActivate={tree?.id === MOLIAN_TREE_ID || tree?.id === MIEFA_TREE_ID ? undefined : setActive} />
+      {tree?.id === MIEFA_TREE_ID && <p className="tm-empty">此处仅编辑模板。请在游戏的技能树界面设为主修，再进入「灭法传承」确认初醒和主道。</p>}
       {tree?.id === MOLIAN_TREE_ID && <p className="tm-empty">此处只编辑模板。请在游戏的技能树界面设为主修，完成井底引导并确认初醒后，魔镰传承才会生效。</p>}
       <input ref={fileRef} type="file" accept=".json,.tree.json" className="hidden" onChange={importTree} />
       <SharedFeatureApi group="trees" />

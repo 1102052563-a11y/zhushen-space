@@ -31,6 +31,10 @@ export function prepareMiefaPlan(state:BattleState,actorId:string,patch:Partial<
     c.config.autoBattle || c.apiBusy || actorId.startsWith('MP_') || actor.curHp<=0 || actor.left || checkEnd(state))return;
   const previous=preparedCombatHand(state);
   const next={...state,participants:{...state.participants,[actorId]:{...actor,miefa:{...m,plan:{...m.plan,...patch}}}}};
+  if(m.daomo?.obsession && patch.escort && patch.escort!==m.daomo.obsession){
+    next.participants[actorId].miefa!.daomo={...m.daomo,obsession:patch.escort,target:'',layers:0,
+      defense:undefined,repeated:false,keepOnly:false,warning:'执念改守他人，斩势中断。'};
+  }
   if(previous)prepared.set(next,previous);
   c.setBattle(next);
 }

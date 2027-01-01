@@ -1,5 +1,6 @@
 import { PanelMark } from './PanelChrome';
 import { MiefaCombatPanel } from './MiefaCombatPanel';
+import { DaomoDebrief } from './DaomoCombatPanel';
 import { MolianCombatPanel } from './MolianCombatPanel';
 import { blockedMolianSkill, molianReports } from '../systems/molianCombat';
 import { blockedSkill, miefaReports, upkeep, maxStage } from '../systems/miefaCombat';
@@ -77,6 +78,7 @@ function EndStats({ battle }: { battle: BattleState }) {
         {[battle.initialState[r.charId].name+' · 灭法', '燃能 '+r.burned, '真伤 '+r.damage, '斩杀 '+r.executions,
           r.soul && r.soul+'核',r.spirit!=='无' && '魔灵'+r.spirit,r.sleepDays && '休眠 '+r.sleepDays+' 日',
           r.digestDays && '消化 '+r.digestDays+' 日',r.corruption && '刀魔化 '+r.corruption+'%'].filter(Boolean).join(' · ')}
+        {r.daomo && <DaomoDebrief battle={battle} report={r.daomo}/>}
       </div>)}
       {molianReports(battle,battle.victor).map(r=><div key={'molian-'+r.charId} className="text-xs text-amber-200">
         {battle.initialState[r.charId]?.name} · 魔镰　斩杀 {r.executions} · 回补 {r.healed}
@@ -751,7 +753,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <BattleForms battle={battle} power={power} onChanged={() => { setSkillId(''); setTargets([]); }} />}
               {curActor?.miefa && !apiBusy && !autoOn && !failure && <MiefaCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
-                cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+                cast={(ids,skill,authorization)=>onPlayerAction('skill',ids,skill,authorization)} />}
               {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}

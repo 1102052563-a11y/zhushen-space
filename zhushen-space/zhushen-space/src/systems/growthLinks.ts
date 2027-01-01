@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { useComposer } from '../store/composerStore';
-import { setGrowthTarget, useSkillTree } from '../store/skillTreeStore';
+import { setGrowthTarget, useSkillTree, visibleGrowthTarget } from '../store/skillTreeStore';
 import { useMp } from '../store/multiplayerStore';
 import { pushToast } from '../store/toastStore';
 
@@ -40,7 +40,7 @@ export function openGrowthPanel(panel: GrowthPanel, focus?: GrowthFocus) {
   focusState.setState({ panel, focus });
   window.dispatchEvent(new CustomEvent(GROWTH_PANEL, { detail: panel }));
 }
-export function useGrowthTarget() { return useSkillTree(s => s.progress.B1?.target); }
+export function useGrowthTarget() { return useSkillTree(s => visibleGrowthTarget(s.progress.B1)); }
 export function trackGrowth(target?: GrowthTarget) { setGrowthTarget(target); }
 export function draftGrowth(text: string) {
   if (text.trim()) useComposer.getState().appendOnce(text.trim());

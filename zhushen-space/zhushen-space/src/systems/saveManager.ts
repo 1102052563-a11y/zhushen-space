@@ -74,7 +74,7 @@ import { useFanfic } from '../store/fanficStore';
 import { useFact } from '../store/factStore';
 import { useCombat } from '../store/combatStore';
 import { useArena } from '../store/arenaStore';
-import { migrateSkillTreeProgress, useSkillTree } from '../store/skillTreeStore';
+import { migrateSkillTreeProgress, upgradeMiefaDefinition, useSkillTree } from '../store/skillTreeStore';
 import { migrateSubProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
 import { useCraft } from '../store/craftStore';
 import { useEquipSets } from '../store/equipSetStore';
@@ -972,7 +972,7 @@ export async function extractPlayerFromSlot(
     const savedProg = ts?.progress?.B1;
     if (savedProg) {
       useSkillTree.setState(s => {
-        const trees = { ...s.trees, ...(ts.trees || {}) };
+        const trees = upgradeMiefaDefinition({ ...s.trees, ...(ts.trees || {}) });
         return { progress: { ...s.progress, B1: migrateSkillTreeProgress(savedProg, trees) }, trees };
       });
       treeApplied = true;

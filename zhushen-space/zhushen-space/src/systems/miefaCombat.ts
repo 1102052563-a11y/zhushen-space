@@ -6,6 +6,7 @@ import type { MiefaBattleReport, MiefaCombatInput, MiefaState } from './miefa';
 import { TIERS, realmFromLevel } from './derivedStats';
 
 export type MiefaPlan = {
+  escort?:string;
   mode: '关' | '常态' | '低耗' | '峰值' | '剧烈沸腾';
   blade: boolean; interrupt: boolean; crystal: boolean; share: boolean;
   heart: '收势' | '魔影' | '绝灭影'; consent: boolean; soul: string;
@@ -13,6 +14,7 @@ export type MiefaPlan = {
 };
 type Training = Pick<MiefaState,'qStage'|'qing'|'route'|'core'|'form'|'ultimate'|'choice'|'traits'|'vessel'>;
 export type MiefaFight = {
+  daomo?:import('./daomoCombat').DaomoFight;
   s: Training; nodes:string[]; skills:string[]; souls:string[]; sealed:string[]; bonus:Record<string,number>;
   plan:MiefaPlan; report:MiefaBattleReport; maxEp:number; ready:boolean;
   steps:number; streak:number; peak:number; blades:number; armor:number; rage:number; resistance:number;
@@ -69,12 +71,18 @@ export function makeMiefaFight(input:MiefaCombatInput, battleId:string, maxEp:nu
   const active=souls.includes(choice.soul)?choice.soul:souls[0]??'';
   const spirit={none:'无',blade:'刃内',sealed:'封禁',half:'半吞',full:'内吞'}[vessel];
   const ready=input.day>=input.state.digestUntil && input.day>=input.state.sleepUntil;
+  const {daomo,weapon}=input.state;
+  const path=input.charId==='B1' && route==='daomo' && input.state.done.includes('try.daomo');
   return structuredClone({
+    ...(path && {daomo:{layers:0,target:'',awake:!!daomo?.awake,escort:daomo?.escort,
+      weapon,soloUsed:input.daomoSoloUsed,echo:input.daomoEcho}}),
     s:{qStage,qing,route,core,form,ultimate,choice,traits,vessel},nodes:input.nodes,skills:input.skills,
     souls,sealed:input.sealed??[],bonus:input.bonuses??{},maxEp,ready:ready && (vessel!=='blade' && vessel!=='sealed' || input.bladeReady || !input.nodes.includes('D3')),
     plan:{mode:'关',blade:false,interrupt:false,crystal:false,share:false,heart:'收势',consent:false,soul:active,part:'躯干',time:'格挡',spread:false},
     report:{battleId,charId:input.charId,day:input.day,victory:false,kills:0,burned:0,damage:0,executions:0,
       shieldUses:0,maintained:0,heart,corruption,sleepDays:0,digestDays:0,soul:active,
+      ...(path && {daomo:{start:corruption,actions:[],world:input.daomoWorld,trialId:input.state.trial?.token,
+        targetId:daomo?.escort?.targetId,signal:daomo?.escort?.signal}}),
       spirit:ready?spirit:input.day<input.state.digestUntil?'消化':'休眠',mode:'关',events:[],failures:[],used:[],marks:[]},
     steps:0,streak:0,peak:0,blades:0,armor:0,rage:0,resistance:0,burnFee:0,boils:0,active:false,
     barrier:0,shieldPaid:0,copies:0,touched:{},scars:{},bloom:{},chain:[],
@@ -86,6 +94,15 @@ export function miefaReports(b:BattleState, victor:Side|null) {
     const m=actor.miefa;
     if(!m || actor.id.startsWith('MP_') || m.report.charId!==actor.id || b.initialState[actor.id]?.isTransient) return [];
     const report=structuredClone(m.report);
+    if(report.daomo) {
+      if(b.context.arena || actor.id!=='B1')delete report.daomo;
+      else {
+        const proof=report.daomo, id=proof.targetId;
+        proof.alive=actor.curHp>0;
+        proof.safe=!!id && (id.startsWith('box-') ? !!proof.protected?.includes(id) :
+          b.participants[id]?.curHp>0 && b.participants[id]?.side===actor.side);
+      }
+    }
     report.victory=actor.side===victor;
     if (m.chain.length) {report.sleepDays=5;report.spirit='休眠';}
     if (report.spirit==='外放') report.spirit='刃内';

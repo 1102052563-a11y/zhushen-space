@@ -1,4 +1,8 @@
-import { acquiredMiefa, activeMiefaTree, useSkillTree, skillTreeProgress, nodeEffectiveGrant } from '../store/skillTreeStore'
+import { acquiredMiefa, activeMiefaTree, useSkillTree, skillTreeProgress, nodeEffectiveGrant, daomoTransferPreview, saveMiefaState } from '../store/skillTreeStore'
+import { useWorldRecord } from '../store/worldRecordStore'
+import { useNpc } from '../store/npcStore'
+import { normalizeEquipSlot } from './equipSlots'
+import { closeDaomoTrial, daomoCanPublish, daomoHandoff, daomoNarrative, daomoTrial, openDaomoTrial, recordDaomoBattle } from './daomoStory'
 import { usePlayer } from '../store/playerStore'
 import { useItems, equipmentGradeNumber, ITEM_GRADES, type InventoryItem } from '../store/itemStore'
 import { useCharacters, type Skill } from '../store/characterStore'
@@ -24,8 +28,10 @@ const battle = () => useCombat.getState().battle.active
 const levelOf = (sk?:Skill) => recordedLevel(sk?.level)||1
 const perWorld=['封禁精通','一刀考核','余烬精通']
 const worldKey=()=>useMisc.getState().worldName||'乐园'
+const worldVisit=()=> 'world.'+(useWorldRecord.getState().activeId||useMisc.getState().sourceRulesAt||worldKey())
 function readState():MiefaState {
   const s=structuredClone(account()?.miefa ?? newMiefa())
+  if(s.route&&s.route!=='daomo'&&s.daomoLegacy===undefined)s.daomoLegacy=true
   if(s.nodes.includes('A0')){
     const card=hero()?.skills.find(a=>a.name==='青钢影')
     if(card)s.qing=Math.max(s.qing,levelOf(card))
@@ -40,16 +46,17 @@ function readState():MiefaState {
   } else if (!s.clock?.world.startsWith(worldName)) delete s.clock
   return s
 }
-function save(s:MiefaState, note='') {
+function save(s:MiefaState, note='',confirmDaomo=false) {
   if(note) s.log=[note,...s.log].slice(0,40)
   s.revision++
-  useSkillTree.setState(st=>({progress:{...st.progress,B1:{...st.progress.B1,miefa:s}}}))
+  saveMiefaState(s,confirmDaomo)
 }
 function usable(it?:InventoryItem):it is InventoryItem {
   return !!it && it.category==='武器' && !isLoanItem(it) && !it.archived && it.quantity===1 && !isBrokenDurability(it.durability)
 }
+const mainBlade=(it?:InventoryItem)=>usable(it)&&it.equipped&&normalizeEquipSlot(it.equipSlot,'武器')==='weapon:main'
 export function getMiefaCombat(charId='B1'):MiefaCombatInput|undefined {
-  if(!acquiredMiefa(charId)) return
+  if(charId!=='B1'||!acquiredMiefa(charId)) return
   const p=skillTreeProgress(charId,MIEFA_TREE_ID), tree=useSkillTree.getState().trees[MIEFA_TREE_ID]
   if(!p||!tree||!hero())return
   const state=readState(), nodes:string[]=[], skills=new Set<string>(), sealed=new Set(state.sealed)
@@ -70,22 +77,31 @@ export function getMiefaCombat(charId='B1'):MiefaCombatInput|undefined {
   }
   if(!nodes.includes('A0')) return
   const it=backpack().find(i=>i.id===state.weapon)
-  state.traits['本命已装备']=usable(it)&&it.equipped?1:0
-  const bladeReady=usable(it)&&!!it.equipped&&state.sleepUntil<=state.day&&state.digestUntil<=state.day&&
+  const d=state.route==='daomo'?state.daomo:undefined,world=worldVisit()
+  if(d?.signal&&!d.escort){
+    const companion=d.partner?.world===world?useNpc.getState().npcs[d.partner.id]:undefined
+    const withFriend=companion?.partyMember&&!companion.isDead
+    d.escort={trialId:'',signal:d.signal,targetId:withFriend?companion.id:'box-bell',name:withFriend?companion.name:'备用信匣',
+      ...(state.learned.includes('开路·最后一人')&&{secondId:'box-bell-2',secondName:'备用伤员舱'})}
+  }
+  state.traits['本命已装备']=(d?mainBlade(it):usable(it)&&it.equipped)?1:0
+  const bladeReady=!!state.traits['本命已装备']&&state.sleepUntil<=state.day&&state.digestUntil<=state.day&&
     (state.vessel==='blade'||(state.vessel==='sealed'&&state.choice.seal==='封禁'))
   for(const name of state.learned)if(heritageSkillActive(state,name)) skills.add(name)
   for(const name of perWorld)if(state.choice['已用·'+name]===worldKey())skills.delete(name)
   return {state, charId, day:state.day, nodes, skills:[...skills], sealed:[...sealed], bladeReady,
+    ...(d&&{daomoWorld:world,daomoSoloUsed:d.soloWorld===world||d.echoWorld===world,daomoEcho:d.echoWorld===world&&d.echoPending}),
     souls:activeSoulCores(state),bonuses:heritageBonuses(state)}
 }
 export function finishMiefaBattle(report:MiefaBattleReport) {
-  if(!report.battleId||!acquiredMiefa(report.charId))return
+  if(!report.battleId||report.charId!=='B1'||!acquiredMiefa(report.charId))return
   const s=readState()
   if(s.reports.includes(report.battleId))return
   s.reports.push(report.battleId)
   for(const name of perWorld)if(report.used.includes(name))s.choice['已用·'+name]=worldKey()
   s.heart=report.heart
-  s.corruption=report.corruption
+  s.corruption=s.route==='daomo'?Math.min(100,Math.max(s.corruption,report.corruption)):report.corruption
+  recordDaomoBattle(s,report,worldVisit())
   if(report.sleepDays)s.sleepUntil=Math.max(s.sleepUntil,report.day+report.sleepDays)
   if(report.digestDays)s.digestUntil=Math.max(s.digestUntil,report.day+report.digestDays)
   if(report.soul&&s.route==='duanhun')s.choice.soul=report.soul
@@ -114,6 +130,12 @@ function characterContext(s:MiefaState):MiefaContext {
   const p=usePlayer.getState().profile, m=useMisc.getState(), sk=hero()?.skills||[]
   const native=Object.fromEntries(Object.entries(p.attrs).map(([key,value])=>[key,value+(p.realAttrs?.[key as keyof typeof p.attrs]||0)]))
   return {tier:Math.max(1,tierIdxOf(effectiveTierName(p.tier,p.level))+1),level:p.level,skills:sk.map(a=>a.name),
+    ...(s.nodes.includes('B2')&&s.qStage>=2&&{daomo:{
+      world:worldVisit(),equipped:mainBlade(backpack().find(i=>i.id===s.weapon)),
+      finishedWorld:useWorldRecord.getState().records.some(v=>v.status==='left'&&!!v.departureTimestamp),
+      transfer:s.daomo?.revealed&&s.route!=='daomo'?daomoTransferPreview():undefined,
+      party:s.route==='daomo'?Object.values(useNpc.getState().npcs).filter(n=>n.partyMember&&!n.isDead&&!n.id.startsWith('MP_')).map(({id,name})=>({id,name})):[],
+    }}),
     skillLevels:Object.fromEntries(sk.map(a=>[a.name,levelOf(a)])), world:m.worldName,round:m.turnCount,rest:!battle(),early:s.early,native}
 }
 function entry(s:MiefaState):MiefaAction[] {
@@ -201,7 +223,11 @@ export function miefaDesk() {
   const awakened=s.nodes.includes('A0')
   const blocked=!active?'先把灭法之影设为主修':battle()?'战斗结束后才能修习':''
   const actions=awakened?[...miefaLessons(s,c),...miefaAwakenings(s,c),...gear(s,c),...heritageActions(s,c)]:entry(s)
-  const ready=!!s.trial&&s.evidence.includes(s.trial.id)
+  const ready=!!s.trial&&s.evidence.includes(s.trial.id)&&daomoCanPublish(s,worldVisit())
+  if(s.trial&&daomoTrial(s.trial.id)&&s.trial.since!==worldVisit()){
+    const task=actions.find(a=>a.id===s.trial!.id)
+    if(task)task.lock='世界已更换，请放弃旧委托并在本世界重接'
+  }
   return {s,c,actions,blocked,ready}
 }
 function syncCards(s:MiefaState,id:string) {
@@ -243,6 +269,7 @@ export function runMiefaAction(id:string,revision:number,confirmed=false) {
     if(id==='cancel'&&s.trial){
       message='放弃试炼 · '+s.trial.title
       s.evidence=s.evidence.filter(name=>name!==s.trial!.id)
+      closeDaomoTrial(s)
       delete s.trial
     }else{
       const a=actions.find(v=>v.id===id)
@@ -250,6 +277,7 @@ export function runMiefaAction(id:string,revision:number,confirmed=false) {
       if(s.trial&&id!==s.trial.id)throw Error('请先完成或放弃当前试炼')
       if(a.trial&&!s.trial){
         s.trial={id,title:a.title,text:a.trial,round:c.round,token:crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase()}
+        openDaomoTrial(s,c)
         if(id==='rest')s.choice.restDay=String(s.day)
         message='接取试炼 · '+a.title
       }else{
@@ -262,12 +290,14 @@ export function runMiefaAction(id:string,revision:number,confirmed=false) {
         }
         const known=new Set(s.learned)
         a.apply(s)
+        if(a.trial)closeDaomoTrial(s)
         for(const skill of s.learned)if(!known.has(skill))s.choice['课业·'+skill]=a.desc.slice(0,180)
         syncCards(s,id)
         message='已完成 · '+a.title+(a.cost?'（'+a.cost+'）':'')
       }
     }
-    save(s,message)
+    if(id==='daomo.ending')message='已归档独立终章战例 · 主线人物与进度保留'
+    save(s,message,id==='choose.daomo.'&&confirmed)
     if(s.eligible&&!s.nodes.includes('A0')&&!useSkillTree.getState().rankUpNode('B1','A0'))throw Error('传承初醒未能关联技能，请核对旧档和角色状态')
     recordPanelFact('技能树学习','灭法传承 · '+message)
     return message
@@ -276,14 +306,27 @@ export function runMiefaAction(id:string,revision:number,confirmed=false) {
 const relevant=(input:string,t:NonNullable<MiefaState['trial']>)=>
   !input.includes(t.token)&&!input.includes('试炼通过·')&&(/(继续|进行|参加|接受|挑战|尝试|完成|推进|开始|练习|演练).{0,24}试炼/.test(input)||input.includes(t.title))
 const vesselText={none:'未收束',blade:'刃内',sealed:'封禁',half:'半吞',full:'完全内吞'}
+// 世界实例绑定一次盘查。只有正文已经出现聚落且玩家做了决定才记账，不能凭提示自行建城或选路。
+function patrol(s:MiefaState,input:string) {
+  const world=useWorldRecord.getState().activeId;
+  if(!world||s.route!=='daomo'||!s.daomo||s.corruption<=70||battle()||s.trial)return '';
+  if(s.daomo.patrol?.world===world)return '本世界第一次入城盘查已结束 · '+s.daomo.patrol.result+'。沿用该决定，不重复盘查。';
+  if(!/进城|入城|城门|城镇|镇门|村口|营门|聚落|哨卡|盘查|收刀|交刀|作证|城外/.test(input))return '';
+  return '若已抵达本世界首处有人把守的聚落，巡逻队要求收刀入鞘或由在场同伴作证。拒绝则失去本次入城便利，转走城外。'+
+    '只有本人明确选择且实际完成时才在末行写【入城查验·收刀入城】、【入城查验·同伴作证】或【入城查验·转走城外】之一。未决定、未抵达或无聚落时不写。';
+}
 export function miefaStory(input:string) {
   if(!activeMiefaTree()||!account()?.miefa)return ''
   const s=readState(),t=s.trial,info=getMiefaCombat()
   const lines:string[]=[]
-  if(t&&!s.evidence.includes(t.id)&&relevant(input,t)) {
+  if(t&&!s.evidence.includes(t.id)&&relevant(input,t)&&daomoCanPublish(s,worldVisit())) {
     lines.push('【当前灭法试炼】'+t.title+'。'+t.text+' 按实际处境判定。仅在本轮亲自满足全部条件时，在正文末尾独立写一行【试炼通过·'+t.token+'】。仅有意图、失败、缺材料或仍在途中时不写。只叙述过程，奖励和扣费回传承页手动结算。')
   }
   if(info) {
+    const facts=daomoNarrative(s,worldVisit(),useMisc.getState().turnCount)
+    if(facts)lines.push(facts)
+    const check=patrol(s,input)
+    if(check)lines.push(check)
     const it=backpack().find(i=>i.id===s.weapon)
     const sealed=hero().skills.filter(a=>info.sealed?.includes(a.id)).map(a=>a.name)
     lines.push('【灭法传承·已结算】'+branchLabel(s)+'，青钢影Lv.'+s.qing+'（'+qingLabels[s.qStage]+'）'+
@@ -305,10 +348,27 @@ export function miefaStory(input:string) {
 }
 export function acceptMiefaStory(content:string,turn:number,input:string) {
   if(!activeMiefaTree())return false
-  const t=account()?.miefa?.trial
+  const state=account()?.miefa,t=state?.trial
+  if(!t && state?.route==='daomo' && state.daomo && acquiredMiefa() && turn>0){
+    const world=useWorldRecord.getState().activeId
+    if(world && state.daomo.patrol?.world!==world && patrol(state,input)){
+      const results=(['收刀入城','同伴作证','转走城外'] as const).filter(k=>content.split(/\r?\n/).some(line=>line.trim()==='【入城查验·'+k+'】'))
+      const [result]=results
+      const refused=/拒绝|不交|不收|不入鞘|城外绕行|拒不/.test(input)
+      const chose=result==='收刀入城'?!refused&&/收刀|入鞘|交刀|收起.*刀/.test(input):
+        result==='同伴作证'?!/不作证|拒绝作证/.test(input)&&/作证|担保|证明身份/.test(input):refused||/城外|绕行/.test(input)
+      if(results.length===1 && chose){
+        const s=readState()
+        s.daomo!.patrol={world,result}
+        save(s,'聚落盘查 · '+result)
+      }
+    }
+  }
   if(!t||turn<=t.round||!relevant(input,t)||!content.split(/\r?\n/).some(line=>line.trim()==='【试炼通过·'+t.token+'】'))return false
   const s=readState()
-  if(s.evidence.includes(t.id))return false
+  if(s.evidence.includes(t.id)||!daomoCanPublish(s,worldVisit())||daomoTrial(t.id)&&battle())return false
+  const handoff=daomoHandoff(s)
+  if(handoff&&(input.includes(handoff)||!content.split(/\r?\n/).some(line=>line.trim()===handoff)))return false
   s.evidence.push(t.id)
   save(s,'试炼通过 · '+t.title+'，请回传承页交付')
   return true

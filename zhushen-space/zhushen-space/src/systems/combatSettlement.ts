@@ -92,6 +92,12 @@ function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlem
     '【灭法实录】'+state.initialState[r.charId].name,'青钢影·'+r.mode,'燃能 '+r.burned,'实伤 '+r.damage,'斩杀 '+r.executions,
     r.soul&&'主核 '+r.soul,'魔灵 '+r.spirit,r.sleepDays&&'休眠 '+r.sleepDays+' 日',r.digestDays&&'消化 '+r.digestDays+' 日',
     r.corruption&&'刀魔化 '+r.corruption+'%',...r.events.filter(line=>/未斩杀|复活|抵消|未穿过/.test(line)).slice(-2),
+    r.daomo&&['刀魔实战 '+r.daomo.start+'% → '+r.corruption+'%',r.daomo.crossed&&'亲自确认越线',
+      r.daomo.stopped&&'临界主动回鞘',r.daomo.solo&&'已独守',
+      r.daomo.protected?.length&&'实际挡下拦截 '+r.daomo.protected.join('、'),
+      r.daomo.escaped&&'响应信号撤出',r.daomo.safe===false&&r.daomo.targetId&&'撤离者未确认安全',
+      r.daomo.actions.slice(-6).map(v=>v.name+(v.success?'成功':'未生效')+(v.enemy?'@'+v.enemy:'')).join('、')
+    ].filter(Boolean).join(' · '),
     '职业效果已结算，请勿重复扣费、发放能力或掉落',
   ].filter(Boolean).join(' · ')).join('\n');
   const scythe=molianReports(state,victor).map(r=>[

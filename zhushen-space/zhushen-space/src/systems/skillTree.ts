@@ -62,8 +62,13 @@ export function nodeCostFor(node: TreeNode, ctx?: TreeCtx, progress?: ProgressLi
     if (node.sink) return 4;
     if (!nodeRank(progress, node.id) && progress.miefaCarry?.[node.id]?.status === '可沿用') return 0;
   }
-  if (node.branch && ctx?.expressBranches?.has(node.branch)) return 1;
-  return node.cost ?? 0;
+  const price=node.branch && ctx?.expressBranches?.has(node.branch) ? 1 : node.cost ?? 0;
+  // 原主道实付冻结在总账内，只抵对应节点对应次数。洗点仅退本次补差。
+  if (progress?.activeTreeId===MIEFA_TREE_ID && node.branch==='daomo' && progress.miefa?.route==='daomo') {
+    const paid=progress.daomoPast?.credit[node.id]?.[nodeRank(progress,node.id)] ?? 0;
+    return Math.max(0,price-paid);
+  }
+  return price;
 }
 
 /* 阶位序号（一阶=0 … 无上之境=12）；取不到返回 -1 */
@@ -136,10 +141,11 @@ export function clampRanksToMaxRank(
   return { ranks: out, refund: Math.min(refund, progress?.treeSpent ?? progress?.spent ?? refund), clamped };
 }
 
-export interface SocketCore { itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }
+export interface SocketCore { itemId?:string; itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }
 export interface ProgressLike {
   activeTreeId?: string;
   miefa?: MiefaState;
+  daomoPast?: { credit:Record<string,number[]> };
   molian?: MolianState;
   molianWeaponUnavailable?: boolean;
   miefaCarry?: Record<string,MiefaReview>;
@@ -217,13 +223,18 @@ export function canRankUp(
   if (tree.id === MIEFA_TREE_ID) {
     const reason = miefaGate(nodeId,progress?.miefa);
     if (reason) return { ok:false, reason };
+    if (node.branch==='daomo') {
+      if(!gatePass(node,{...ctx,ignoreTierGate:false})) return {ok:false,reason:'本次修行需要'+node.tierGate};
+      if(!['A1','A4','B2','D2','D3'].every(id=>nodeRank(progress,id))) return {ok:false,reason:'请先在本树实修刀术、至尊锋刃、吞噬之核、刃之魔灵与魔刃'};
+      if(node.id==='daomo.R5' && (progress?.treeSpent??progress?.spent??0)<16) return {ok:false,reason:'本树需累计投入16潜能点'};
+    }
     if (nodeId === 'A4' && progress?.miefaWeaponUnavailable) return { ok:false,reason:'指定兵器不可用，请回传承页重新指定' };
     if (nodeId !== 'A0' && !nodeRank(progress,'A0')) return { ok:false, reason:'请先点亮传承初醒' };
     if (node.branch !== 'trunk' && node.branch !== progress?.miefa?.route) return { ok:false, reason:'当前主道未选择这一路' };
     if (!cur && progress?.miefaCarry?.[nodeId]?.status === '待核对') return { ok:false, reason:'请先核对旧档授予记录，暂不扣点' };
   }
   if (tree.id === MIEFA_LEGACY_ID && (progress?.miefa?.nodes.includes('A0') ||
-    !Object.values(progress?.ranks ?? {}).some(r => r > 0))) return { ok:false, reason:'旧版五脉仅供原有旧档使用，请前往四道传承' };
+    !Object.values(progress?.ranks ?? {}).some(r => r > 0))) return { ok:false, reason:'旧版五脉仅供原有旧档使用，请前往灭法传承' };
   if (tree.id === MIEFA_TREE_ID && progress?.activeTreeId === MIEFA_TREE_ID && progress.miefa && node.grants?.skill) {
     const reason = miefaSkillBlock(progress.miefa,node.grants.skill,recordedLevel(node.grants.skill.level));
     if (reason) return { ok:false,reason };
@@ -315,6 +326,7 @@ export function growthSummary(tree: TreeDef | undefined, progress: ProgressLike 
   for (const n of tree.nodes) {
     if (nodeRank(progress, n.id) > 0 || n.sink || n.socket) continue;
     if(tree.id===MOLIAN_TREE_ID && n.branch!=='trunk' && n.branch!==progress?.molian?.route) continue;
+    if(tree.id===MIEFA_TREE_ID && n.branch!=='trunk' && n.branch!==progress?.miefa?.route) continue;
     const g = n.grants?.skill?.name || n.grants?.trait?.name;              // 只看带技能/天赋的招牌大节点
     if (!g) continue;
     if (!(n.prereqs ?? []).every((p) => isUnlocked(progress, p))) continue; // 直接前置都已解锁 → 临门一步

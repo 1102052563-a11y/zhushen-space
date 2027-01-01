@@ -328,6 +328,12 @@ export function pickEnemyAction(state: BattleState, actorId: string): EnemyActio
   const enemySide: Side = side === 'player' ? 'enemy' : 'player';
   const foes = aliveIds(state, enemySide);
   if (foes.length === 0) return { kind: 'defend', targetIds: [] };
+  // 守门委托里，守卫看见撤离者就会尝试拦截。预告与实际行动必须指向同一对象。
+  if(state.context?.daomoGate===actorId && side==='enemy' && !actor.status.some(s=>s.combat?.cannotAct||s.combat?.taunt)){
+    const route=state.participants.B1?.miefa?.daomo?.passage;
+    const target=route?.ids.map(id=>id.startsWith('box-')?'B1':id).find(id=>foes.includes(id));
+    if(target)return {kind:'attack',targetIds:[target]};
+  }
   const allies = aliveIds(state, side);
 
   const rng = seeded(`${state.battleId}|${state.round}|${actorId}`);

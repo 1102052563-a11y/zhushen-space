@@ -3,7 +3,7 @@ import { molianStory } from './molianRuntime';
 import { MOLIAN_TREE_ID } from './molian';
 import { sameProf, useCharacters, type Recipe, type Skill, type SubProfession } from '../store/characterStore';
 import { subProfMastery, subProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
-import { acquiredMolian, skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
+import { acquiredMolian, skillTreeProgress, useSkillTree, visibleGrowthTarget } from '../store/skillTreeStore';
 import type { InventoryItem } from '../store/itemStore';
 import { inspectLearnedRecipe, learnedMode } from './craftLearned';
 import { isUnlocked } from './skillTree';
@@ -20,7 +20,7 @@ const label = (r: Recipe) => r.specialty === 'economy' ? '节材' : r.specialty 
 /** NPC 继续沿用自己的职业档案。仅主角读取角色当前存档的分树进度。 */
 export function playerProfessionLines(jobs: SubProfession[], limit: number, input: string, inventory: InventoryItem[]) {
   if (limit <= 0) return [];
-  const target = useSkillTree.getState().progress.B1?.target;
+  const target = visibleGrowthTarget(useSkillTree.getState().progress.B1);
   const matches = (r: Recipe) => input.includes(r.name);
   function score(sp: SubProfession) {
     return (sp.recipes?.some(matches) ? 4 : 0) + (input.includes(sp.name) ? 2 : 0) +
@@ -49,7 +49,7 @@ export function playerProfessionLines(jobs: SubProfession[], limit: number, inpu
 /** 只读提示。由玩家行动决定是否提供线索，未学目标永远不进入技能表。 */
 export function growthDirection(input: string, inventory: InventoryItem[], jobs: SubProfession[], skills: Skill[]) {
   const lines: string[] = [];
-  const target = useSkillTree.getState().progress.B1?.target;
+  const target = visibleGrowthTarget(useSkillTree.getState().progress.B1);
   if (target?.kind === 'sub' && target.materials && target.recipeId) {
     const job = jobs.find(sp => sameProf(sp.name, target.profession));
     const recipe = job?.recipes?.find(r => r.id === target.recipeId);

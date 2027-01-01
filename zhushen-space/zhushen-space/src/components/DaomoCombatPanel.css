@@ -1,0 +1,14 @@
+.cb-miefa details.dm-hand{border-block:1px solid var(--line);margin-top:5px;padding-block:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cb-miefa details.dm-hand[open]{max-height:none;overflow:visible}
+.dm-hand summary{line-height:1.85;position:sticky;top:0;z-index:1;background:rgb(var(--c-panel))}
+.dm-hand summary span{margin-right:1em;display:inline-block;max-width:95%}
+.dm-hand summary span:first-child{color:var(--metal)}
+.dm-hand select,.dm-hand label{min-width:0;max-width:100%}
+.dm-hand .dm-risk{margin-top:6px;border-left:2px solid var(--pc-alert);padding:4px 10px;color:rgb(var(--c-ink));background:rgb(var(--c-blood)/.07)}
+.dm-hand .dm-risk label{min-height:36px;color:var(--pc-alert);cursor:pointer}
+.dm-hand .dm-risk input{width:16px;height:16px;accent-color:var(--pc-alert)}
+.cb-miefa .dm-hand button,.cb-miefa .dm-hand select{min-height:35px;font-size:13px;scroll-margin-top:54px}
+.dm-hand button:disabled{opacity:.5;cursor:not-allowed}
+.dm-debrief{line-height:1.7;overflow-wrap:anywhere}
+.dm-debrief summary{color:var(--metal);cursor:pointer;padding:4px 0}
+.dm-debrief p{padding:3px 0;color:var(--pc-muted);border-top:1px solid var(--line)}

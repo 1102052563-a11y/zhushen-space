@@ -1,10 +1,11 @@
 import { canChangeForm, ROUTES, type MiefaAction, type MiefaContext, type MiefaState } from './miefa'
+import { daomoSkills } from './daomo'
 
 // 学会、装备、授课资格分别记账。试炼由职业委托结算，枚举本身永不改档。
 const RESONANCE = ['技法共鸣·急速', '技法共鸣·灵感']
 const THUNDER = ['天雷怒', '暗渊闪', '雷霆之魂']
 const BASIC = ['适应之力', '不灭体质', '灵魂感电强化']
-const ADVANCED = { pokong: '破空止步', shimo: '界斩', jizhi: '极之影合招' } as const
+const ADVANCED = { pokong: '破空止步', shimo: '界斩', jizhi: '极之影合招', daomo:'黑蓝烟幕' } as const
 export const TABLET_SKILLS: readonly string[] = [
   ...BASIC, ...RESONANCE, '完美体质', ...THUNDER, '时·支配者', ...Object.values(ADVANCED),
 ]
@@ -13,6 +14,7 @@ export const MENTOR_SKILLS: readonly string[] = [
   '弓影接力', '封刃听息', '一刀考核', '战斗义肢', '错拍回刀', '断后收势',
 ]
 const ROUTE_SKILLS: Record<string, string[]> = {
+  daomo: [...daomoSkills],
   duanhun: ['魂盘初开', '借痕断续', '断魂一刃', '灵犀', '刃灵苏醒', '超脱之境', '主副魂盘', '魂裂', '魂噬', '魂灭'],
   pokong: ['留隙', '穿空追斩', '连续魔刃', '回锋', '截阵三步', '破空止步', '单体逼位', '连斩精通', '满线追斩', '双层切入'],
   shimo: ['半吞', '封禁', '百噬归身', '反咬', '触碰换位', '余烬', '一息开牢', '活物锚点', '界斩', '灰烬蔓延', '要害重构', '开牢换位', '封禁精通', '余烬精通'],
@@ -305,7 +307,7 @@ function mentorCourses(s: MiefaState, ctx: MiefaContext, add: Stage) {
     if (t.tier > ctx.tier) continue
     const id = 'mentor.' + t.id
     const seen = s.traits[id]
-    const passed = s.traits[id + '.lesson']
+    const passed = s.traits[id + '.lesson'] || (t.id==='blade' && (has(s,'错拍回刀') || s.traits['已失去·错拍回刀']))
     const self = (ctx.early || s.early) && t.id === 'baiye'
     const label = self ? '独立研究' : t.source ?? (ctx.tier >= 13 ? '传承记录' : '引路人')
     const name = self ? '晶体与技法' : t.name
@@ -329,7 +331,8 @@ function mentorCourses(s: MiefaState, ctx: MiefaContext, add: Stage) {
     }
   }
   function lesson(id: string, tier: number, give: string, desc: string, trial: string, need?: Gate) {
-    if (!s.traits['mentor.' + id + '.lesson'] || tier > ctx.tier) return
+    if (tier > ctx.tier || (!s.traits['mentor.' + id + '.lesson'] &&
+      !(id==='blade' && (has(s,'错拍回刀') || s.traits['已失去·错拍回刀'])))) return
     const teacher = TEACHERS.find(t => t.id === id)!
     const title = id === 'baiye' && (s.early || ctx.early) ? '独立研究' : teacher.name
     add({ id: 'mentor.' + id + '.' + give, tier, title: title + ' · ' + give, give, desc, trial, need })
@@ -350,7 +353,7 @@ function mentorCourses(s: MiefaState, ctx: MiefaContext, add: Stage) {
   lesson('simon', 7, '弓影接力', '外放魔灵实射后与本体换位，同一时刻只有一个落点。', '利用魔灵出箭后的短暂实体窗口换位，不留下第二具魔灵。', release || !has(s, '虚弦照隙') && '需虚弦照隙')
   lesson('barn', 11, '一刀考核', '宣告后对方才得到替身，可放弃攻击保留魔灵，每世界一次。', '区分出刀前的替身与宣告后出现的替身，只对后者收刀。', blade || !['sealed', 'blade'].includes(s.vessel) && '当前不能释放魔刃')
   lesson('baiye', 7, '战斗义肢', '用傲歌晶体接替受损肢体，恢复基本动作。', '用灵影线与晶体层接合模拟断臂，在受击后仍能握刀并主动卸除。', (!s.nodes.includes('C1') || !s.nodes.includes('C2')) && '先学晶体层和灵影线')
-  lesson('blade', 13, '断后收势', '预设同伴呼唤与撤退点。复演不能授予魔影，也不能消除不可逆刀魔化。', '面对不间断追击，约定队友呼唤和撤退信号，听到信号后主动收势，掩护最后一人离开。')
+  lesson('blade', 13, '断后收势', '预设同伴呼唤与撤退点。复演不能授予魔影，也不能消除不可逆刀魔化。', '复演末代刀魔与同行者的记录。面对不间断追击，约定撤退信号，听到信号后主动收势，掩护最后一人离开。独行者护送原件信匣。')
 }
 
 // 只开放无主干依赖的副修课。星图、魂盘、主道、奥义、任务用技和转化前提不会成为材料。
@@ -605,6 +608,7 @@ function soulStudy(s: MiefaState, ctx: MiefaContext, add: Stage, first: Gate, se
 }
 
 const PREVIEW = {
+  daomo: '复演二代刀魔硬挡、后撤和错拍三局。对照中断与成功的顺序，缺失战报时用残碑。临时魂雷不得带出。',
   duanhun: '模拟黑暗核的迟滞、落雷核的抗性以及占三格的滋养核。核对现有魂槽，不实际装核。',
   pokong: '在断桥上放弃一次追击，折返接住伤员，确认起点仍有退路。',
   shimo: '标记接触过的活物，先取得同伴同意，再验证敌方对抗。未接触者无效。',
@@ -624,6 +628,10 @@ function routeStudy(s: MiefaState, ctx: MiefaContext, add: Stage) {
     return
   }
   if (!formed) return
+  if (r === 'daomo') {
+    daomoStudy(s,ctx,add,first,second)
+    return
+  }
   const next = (tier: number, give: string, desc: string, trial: string, need?: Gate, points = 0, apply?: Step['apply']) => {
     if (tier > ctx.tier + 1) return
     add({
@@ -653,6 +661,38 @@ function routeStudy(s: MiefaState, ctx: MiefaContext, add: Stage) {
     }
   }
   if (r === 'jizhi') extreme(s, ctx, add, first, second)
+}
+
+function daomoStudy(s:MiefaState, ctx:MiefaContext, add:Stage, first:Gate, second:Gate) {
+  const courses = [
+    ['每战一次，先付一层斩势迎雷。实挡后下一刀对原目标最多削去其生命上限8%的护盾。',
+      '二代刀魔战例。先辨敌方魂雷或雷属性直击，排除友军引雷和持续电弧。预付一层势，实挡后反斩原目标。'],
+    ['每战一次，两层势、8%最大法力、6点刀魔化。压制敌对灵魂领域对一人的下一次脉冲。',
+      '识别敌对灵魂领域，区分可压制脉冲与剧情封锁。只护送一人，再自行应对第二次脉冲。'],
+    ['以打断换额外削盾，上限为敌方生命上限12%。承雷与破壁同手取高。',
+      '双层屏障课。第一道破碎时辨认引爆，决定留势护送还是破壁。禁止把削盾溢出计入生命。'],
+    ['每战一次，替身出现时舍一层势，下一手仅可回鞘或对核实后的原身续刀。完成知其名。',
+      '魔灵对峙。用自己修过的撤离钟验明身份。两件成品中找出装反的簧片并亲手修正，敲出原节拍。猜错重做。'],
+    ['战前在第三声钟登记撤离信号。信号只提醒，必须亲手收势。',
+      '与同行者约定撤离信号。独行者可校准信匣上的响铃。辨出伪造信号，在真信号后主动撤退。'],
+    ['护送两名登记对象，共挡一次拦截，成功后本战不能再借刃。',
+      '门两边都有求援者。登记同一路上的两名撤离者，共用一次开路，放弃追击。'],
+  ]
+  const i=daomoSkills.findIndex(name=>!has(s,name))
+  if(i<0||ctx.tier<8+i)return
+  const tier=9+i, give=daomoSkills[i]
+  const price=i===0?1:i===1?10:0
+  const offset=i<2?Math.min(price,s.daomo?.credits?.[i]??0):0
+  const lock=!s.traits['拓本·daomo']&&'先复演二代刀魔拓本' || (i===0?first:i===1?second:undefined) ||
+    !pass(s,tier)&&'先完成'+TIERS[tier]+'传承任务'
+  if(i===3&&!s.done.includes('daomo.repair')) {
+    add({id:'daomo.repair',tier,need:lock,title:'知其名 · 修钟',desc:'亲自修好撤离钟，不需要副职业。修好后再与魔灵对峙。',
+      trial:'对照自己留下的记录，亲手拆开撤离钟，校正簧片，敲出两短一长并留下修理痕迹。只辨认不动手不算修好。'})
+    return
+  }
+  add({id:'path.daomo.'+give,tier,give,title:give,desc:courses[i][0],trial:courses[i][1],need:lock,
+    points:price-offset,cost:offset?'原道抵扣'+offset+'碑点':undefined,
+    apply(n){if(offset&&n.daomo?.credits)n.daomo.credits[i]=0}})
 }
 
 export function techniqueLimit(s: MiefaState): number {
@@ -742,13 +782,13 @@ function extreme(s: MiefaState, ctx: MiefaContext, add: Stage, first: Gate, seco
 function research(s: MiefaState, ctx: MiefaContext, add: Stage) {
   if (!s.route || !inRoute(s, 'R5')) return
   const r = s.route
-  const source = { duanhun: '借痕断续', pokong: '留隙', shimo: '触碰换位', jizhi: '定式' }[r]
+  const source = { duanhun: '借痕断续', pokong: '留隙', shimo: '触碰换位', jizhi: '定式', daomo:'斩压' }[r]
   const key = '研究·' + r
   const version = source + '·自研版'
   if (!s.choice[key]) add({
     id: 'research.start.' + r, title: '立项 · ' + version, tier: 14, desc: '选择本人已实修的主道动作，改良一个环节。只验证本人有权传授的新版本。',
     need: !pass(s, 14) && '先完成无上传承任务' || !inRoute(s, 'R3') && '需本道第二招',
-    trial: '为' + source + '设计一项自己的改动，核实传授权属。不得改写新人青钢影、青影王或转录先代秘传。',
+    trial: r==='daomo'?'将斩压的截断变为保护撤离者的警示。只能改动自己的招式，不得传授不可逆风险、先代战技或结局。':'为' + source + '设计一项自己的改动，核实传授权属。不得改写新人青钢影、青影王或转录先代秘传。',
     apply(n) { n.choice[key] = version },
   })
   else {
@@ -772,7 +812,7 @@ function research(s: MiefaState, ctx: MiefaContext, add: Stage) {
           id: 'research.record.' + r + '.' + mode, title: mode + ' · ' + version, tier: 14,
           desc: privateOnly ? '只留个人研究记录。日后可再决定是否传授。' : mode === '低阶传本' ? '只留下安全的低负荷练习，保留完整版本的个人笔记。' : '记录经过验证的完整改良课题，原始传承保持不变。',
           need: !privateOnly && !has(s, '能力铭刻') && '需先在碑上取得能力铭刻权限',
-          danger: privateOnly ? undefined : '仅传授本人的改良内容，同一版本只可选择一种传授方式。',
+          danger: privateOnly ? undefined : '仅传授本人的改良内容，同一版本只可选择一种传授方式。'+(r==='daomo'?'低阶只传格挡和收刀，不能授予先代战技、不可逆代价或清醒资格。':''),
           apply(n) { n.choice[status] = mode },
         })
       }

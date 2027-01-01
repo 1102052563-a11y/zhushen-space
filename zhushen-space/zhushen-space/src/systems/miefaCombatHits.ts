@@ -68,7 +68,7 @@ export function resolveMiefaHits(b:BattleState,a:Combatant,hits:MiefaStrike[],lo
           remember(m,'法力爆燃');hit(a,t,Math.min(price(tb.maxHp,5),Math.floor((tb.maxEp-t.curEp)*.6)),'法力爆燃');
         }
       }
-      if(s.core==='吞噬' && m.lastRefund!==b.round && burn>0) {
+      if(s.core==='吞噬' && m.lastRefund!==b.round && burn>0 && !(m.daomo && maxStage(m))) {
         const back=Math.min(Math.floor(burn*.2),Math.floor(m.burnFee/2));
         a.curEp=Math.min(b.initialState[a.id].maxEp,a.curEp+back);
         m.lastRefund=b.round;
@@ -100,7 +100,8 @@ export function resolveMiefaHits(b:BattleState,a:Combatant,hits:MiefaStrike[],lo
     }
     if(t.curHp<=0)continue;
     if (m.issued==='远程' && channeling)placeBlock(b,a,t,log);
-    else if(s.qStage>=5 && !cast && p.interrupt && m.active && burn>0 && m.issued!=='远程') {
+    else if(s.qStage>=5 && !cast && p.interrupt && m.active && burn>0 && m.issued!=='远程' &&
+      !(m.daomo && (m.issued==='斩压' || t.status.some(v=>v.name==='震爆')))) {
       cast=true;
       const cost=price(m.maxEp,5);
       if (a.curEp>=cost) {a.curEp-=cost;placeBlock(b,a,t,log);}
@@ -127,7 +128,7 @@ export function resolveMiefaHits(b:BattleState,a:Combatant,hits:MiefaStrike[],lo
     }
     if(t.curHp<=0 || attempted || noSpirit(m))continue;
     const bite=route(m,'shimo','R5') && internal(m) && ['魔灵重击','界斩'].includes(m.issued||'');
-    const blade=body && has(m,'D3') && p.blade && (s.vessel==='blade' && r.spirit==='刃内' || m.open && s.vessel==='sealed');
+    const blade=body && !m.daomo?.casting && has(m,'D3') && p.blade && (s.vessel==='blade' && r.spirit==='刃内' || m.open && s.vessel==='sealed');
     if(blade || bite) {
       attempted=true;
       if(blade && m.chain.length && (!genuine(b,a,t) || m.chain.includes(t.id))) {
@@ -165,7 +166,7 @@ export function miefaCounter(b:BattleState,a:Combatant,t:Combatant,log:string[],
   if(t.curHp>0 && !executeMiefa(b,a,t,log,hit,'反咬',m.s.vessel==='full'?15:10))ember(m,b,a,log);
   if(t.curHp<=0 && genuine(b,a,t))noteMiefaKill(m,b,t);
 }
-export function miefaDefense(b:BattleState,t:Combatant,magic:boolean,text:string,dmg:number,log:string[]) {
+export function miefaDefense(b:BattleState,t:Combatant,magic:boolean,text:string,dmg:number,log:string[],guard=0) {
   const m=t.miefa!;
   const tb=b.initialState[t.id], s=m.s;
   let reduce=m.armor*.03;
@@ -198,10 +199,10 @@ export function miefaDefense(b:BattleState,t:Combatant,magic:boolean,text:string
   if(m.barrier>0) {
     const stop=Math.min(m.barrier,dmg);m.barrier-=stop;dmg-=stop;
     tell(m,log,'傲歌护盾吸收 '+stop+'，余 '+m.barrier+'。');
-  } else if(m.plan.crystal && has(m,'C1') && !m.crystalOut && t.curEp>=price(m.maxEp,5)) {
+  } else if(guard<.3 && m.plan.crystal && has(m,'C1') && !m.crystalOut && t.curEp>=price(m.maxEp,5)) {
     t.curEp-=price(m.maxEp,5);m.plan.crystal=false;dmg=Math.floor(.7*dmg);remember(m,'晶体层');
     tell(m,log,'晶体层消耗 5% 法力，格挡本次打击的 30%。');
-  }
+  } else if(guard)dmg=Math.floor(dmg*(1-guard));
   if(dmg>=t.curHp+t.curShield && !noSpirit(m)) {
     const save=internal(m)?'要害重构':s.vessel==='sealed'?'开牢换位':'';
     if(save && has(m,save) && !used(m,save)) {
@@ -221,7 +222,7 @@ export function miefaAttack(b:BattleState,a:Combatant,t:Combatant,skill:Skill|un
   if(m.report.soul==='疾速')ratio*=1+.05*soulPower(m);
   if(crowd(m,enemies(b,a).filter(v=>genuine(b,a,v)).length,2))ratio*=1.1;
   if(m.fullSpeed)ratio*=1.2;
-  if(defense && m.repeated===defense && (m.repeatCount??0)>=2 && has(m,'错拍回刀') && !used(m,'错拍回刀')) {
+  if(!m.daomo && defense && m.repeated===defense && (m.repeatCount??0)>=2 && has(m,'错拍回刀') && !used(m,'错拍回刀')) {
     debuff(b,a,t,'错拍回刀·缴械',{weak:true});delete t.stance;
     remember(m,'错拍回刀');tell(m,log,'错拍回刀破开相同防御，缴械一轮。');
   }

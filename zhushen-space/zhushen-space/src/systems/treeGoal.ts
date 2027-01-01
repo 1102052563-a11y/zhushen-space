@@ -13,6 +13,11 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
   let invalid = false;
   function stepCost(node:TreeNode, from:number, to:number) {
     if (node.socket) return 0;
+    if(tree.id===MIEFA_TREE_ID && node.branch==='daomo' && progress?.daomoPast) {
+      let total=0;
+      for(let at=from;at<to;at++) total+=nodeCostFor(node,ctx,{...progress,ranks:{...progress.ranks,[node.id]:at}});
+      return total;
+    }
     // 旧能力只抵首次。其余精进照当前单价计算，终极到手后的后续操作再走传承优惠。
     return nodeCostFor(node,ctx,progress) +
       (to - from - 1) * ((tree.id===MOLIAN_TREE_ID || tree.id === MIEFA_TREE_ID) && node.sink ? 4 : nodeCostFor(node,ctx));
@@ -50,7 +55,7 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
   let cost = 0;
   for (const step of steps) {
     const n = step.node;
-    if (!n.socket && (tree.id===MOLIAN_TREE_ID||!ctx.expressBranches?.has(n.branch))) {
+    if (!n.socket && (tree.id===MOLIAN_TREE_ID||(tree.id===MIEFA_TREE_ID&&n.branch==='daomo')||!ctx.expressBranches?.has(n.branch))) {
       if (!gatePass(n, ctx) && tierIdxOf(n.tierGate) > tierIdxOf(tier)) tier = n.tierGate;
       if (n.spentGate && spent + cost < n.spentGate) gate = Math.max(gate, n.spentGate);
     }

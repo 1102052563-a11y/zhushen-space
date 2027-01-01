@@ -43,6 +43,9 @@ import {
 } from './combatSpecial';
 import { applyDuelStatus, extraTemplate, isStatusTag, removeStatuses, statusTargetIds, type StatusPrediction } from './combatStatus';
 import { getMiefaCombat } from './miefaRuntime';
+import { decoy, immune } from './daomoCombat';
+import { abandonDaomo, beforeDaomo, castDaomo, checkDaomo, connectDaomo, daomoCounter, daomoGuard,
+  daomoPulse, delayFear, finishDaomoAction, passage, redirectDaomo, thunderFollowUp } from './daomoCombatEffects';
 import {
   blockedSkill, endMiefa, form, has, makeMiefaFight, numb, remember, rooted,
   startMiefa, tell, type MiefaStrike,
@@ -778,9 +781,17 @@ export function tickRoundStart(state: BattleState): void {
       }
       const targetSide: Side = d.affects === 'enemy' ? (d.side === 'player' ? 'enemy' : 'player') : d.side;
       const ids = state.order.filter((tid) => state.participants[tid]?.side === targetSide && !state.participants[tid]?.left && state.participants[tid]?.curHp > 0);
+      let suppressed=0;
       for (const tid of ids) {
         const c = state.participants[tid]; const bl = state.initialState[tid];
         if (!c || !bl) continue;
+        if(state.participants.B1?.miefa?.daomo){
+          const text=daomoPulse(state,c,d);
+          if(text){
+            state.log.push({id:newLogId(),round:state.round,type:'system',text,timestamp:Date.now()});
+            suppressed++;continue;
+          }
+        }
         if (d.profile === 'damage') damageHp(state,c,d.amountPerRound,d.ownerId);
         else if (d.profile === 'heal') recoverLife(state,c,d.amountPerRound,bl.maxHp);
         else if (d.profile === 'shield') { if (state.rules) c.shieldThrough = Math.max(state.round, c.shieldThrough ?? 0); c.curShield = Math.max(c.curShield, d.amountPerRound); c.maxShield = Math.max(c.maxShield, d.amountPerRound); }
@@ -788,7 +799,7 @@ export function tickRoundStart(state: BattleState): void {
         else if (d.profile === 'debuff') applyCombatStatus(c, { name: '领域压制', emoji: '🕸️', tone: 'debuff', effect: '攻击下降', rounds: 1, mod: { atkMult: -d.amountPerRound }, toEnemy: true }, state.round);
       }
       const verb = d.profile === 'damage' ? '灼烧' : d.profile === 'heal' ? '滋养' : d.profile === 'shield' ? '护持' : d.profile === 'buff' ? '加持' : '压制';
-      if (ids.length > 0) state.log.push({ id: newLogId(), round: state.round, type: 'system', text: `领域「${d.name}」${verb}${d.affects === 'enemy' ? '敌方' : '我方'} ${ids.length} 人${(d.profile === 'damage' || d.profile === 'heal') ? `（${d.amountPerRound} 点）` : ''}。`, timestamp: Date.now() });
+      if (ids.length > suppressed) state.log.push({ id: newLogId(), round: state.round, type: 'system', text: `领域「${d.name}」${verb}${d.affects === 'enemy' ? '敌方' : '我方'} ${ids.length-suppressed} 人${(d.profile === 'damage' || d.profile === 'heal') ? `（${d.amountPerRound} 点）` : ''}。`, timestamp: Date.now() });
       d.roundsLeft -= 1;
       if (d.roundsLeft > 0) surviving.push(d);
       else state.log.push({ id: newLogId(), round: state.round, type: 'system', text: `领域「${d.name}」力竭消散。`, timestamp: Date.now() });
@@ -841,6 +852,7 @@ export interface SettleOutcome {
 
 /* 结算一次出手（玩家或 NPC）。kind: attack/skill/item/defend/flee/charge/cancel。全确定性、必中。 */
 type ActionOptions = {
+  automatic?: boolean;
   state: BattleState;
   actorId: string;
   kind: CombatActionKind;
@@ -853,9 +865,18 @@ type ActionOptions = {
 };
 
 export function settleAction(opts: ActionOptions): SettleOutcome {
-  const result=resolveAction(opts);
+  const who=opts.state.participants[opts.actorId];
+  const intent=who?.miefa?.daomo && opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX)
+    ?checkDaomo(opts.state,who,opts.skillId.slice(MIEFA_PREFIX.length),opts.targetIds,opts.itemId,opts.automatic):undefined;
+  const stale=who?.miefa?.daomo && !intent && opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX)
+    && !miefaMoves(opts.state,who,opts.state.participants[opts.targetIds[0]]).some(v=>MIEFA_PREFIX+v.name===opts.skillId);
+  if(intent?.reason||stale||who?.miefa?.daomo?.trapped && opts.kind==='flee' && who.miefa.daomo.trapped>who.miefa.steps)
+    return {state:structuredClone(opts.state),actorName:opts.state.initialState[who.id].name,
+      logLines:[intent?.reason|| (stale?'该招式已过期。':'独守尚须面对一轮追兵。')],defeated:[],skipped:true};
+  const result=resolveAction(opts,intent?.move);
   const actor=result.state.participants[opts.actorId];
   if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
+  if(actor && result.state.participants.B1?.miefa?.daomo)finishDaomoAction(result.state,actor,result.logLines);
   if(actor && result.state.participants.B1?.molian)
     afterMolianAction(result.state,actor,opts.kind,result.logLines,!!result.skipped,result.defeated,
       (source,target,n,name,execute)=>molianImpact(result.state,source,target,n,name,!!execute,result.logLines,result.defeated));
@@ -882,7 +903,7 @@ function molianImpact(b:BattleState,source:Combatant,target:Combatant,n:number,n
   return hit.lost;
 }
 
-function resolveAction(opts: ActionOptions): SettleOutcome {
+function resolveAction(opts: ActionOptions,daomoMove?:import('./miefaCombatActions').MiefaMove): SettleOutcome {
   const state: BattleState = structuredClone(opts.probe ? { ...opts.state, log: [] } : opts.state);
   const duel = state.rules === 'duel-v2';
   if (duel || state.statusEvents || opts.probe?.skill?.numeric?.mvu) {
@@ -904,6 +925,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   fireTriggers('turnStart', opts.actorId);                                                   // 回合开始触发（再生/聚气等，控制下也触发）
 
   const controlled = effCombatStats(actor, actorBlock).cannotAct;
+  const riskBefore=actor.miefa?.report.corruption??0;
+  if(actor.miefa?.daomo)beforeDaomo(actor,controlled?undefined:daomoMove,!!opts.automatic||controlled,logLines);
   if(actor.miefa)startMiefa(state,actor,logLines);
   const ml=actor.molian;
   const scytheBattle=!!state.participants.B1?.molian;
@@ -950,7 +973,16 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     actor.defending=true;
     return {state,logLines,actorName,defeated};
   }
-  if(mf && !actor.charging && (mf.reseal || opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX))){
+  if(daomoMove && mf?.daomo){
+    const t=state.participants[targetIds[0]];
+    castDaomo(state,actor,t,daomoMove,riskBefore,logLines);
+    if(!daomoMove.power)return {state,logLines,actorName,defeated};
+    if(daomoMove.cost && interruptEnergy(actor,false,rng,logLines)){
+      abandonDaomo(mf,logLines);
+      return {state,logLines,actorName,defeated};
+    }
+    movePower=daomoMove.power*(1+(mf.bonus['刀魔']||0)/100);
+  }else if(mf && !actor.charging && (mf.reseal || opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX))){
     const name=mf.reseal?'重封':opts.skillId!.slice(MIEFA_PREFIX.length);
     const t=state.participants[targetIds[0]];
     const move=miefaMoves(state,actor,t,true).find(option=>option.name===name);
@@ -1272,12 +1304,16 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         (e.chance<=0 || (!opts.probe?.statusOnly && rng()>=e.chance)))return;
     if((duel || mvu) && isStatusTag(e.tag)){
       const actual=ids.map(id=>redirected.get(id)??id);
-      for(const tid of new Set(actual))inflict(opts.actorId,tid,e,skill?.name??'附加效果',atkTier,mvu);
+      for(const tid of new Set(actual)){
+        const applied=inflict(opts.actorId,tid,e,skill?.name??'附加效果',atkTier,mvu);
+        const victim=state.participants[tid];
+        if(applied&&victim.miefa?.daomo&&specTarget==='enemy')delayFear(state,actor,victim,logLines,skillText);
+      }
       return;
     }
     switch (e.tag) {
       case 'deal': case 'pierce': case 'lifesteal': case 'execute': {
-        const times = mlMove ? 1 : Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));   // 魔镰主动招每次落镰只判一次
+        const times = mlMove || daomoMove ? 1 : Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));
         if (duel) {
           // 同一招的连段共用防御、力量加成、暴击和触发判定。追加段折合为有限增幅。
           for (const tid of ids) {
@@ -1379,6 +1415,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
               logLines.push(tb.name + ' 刚恢复行动，抵抗了连续眩晕。'); continue;
             }
             applyCombatStatus(tc, duel && tpl.mod.cannotAct ? { ...tpl, rounds: Math.min(2, tpl.rounds ?? 1) } : tpl, state.round, opts.actorId);
+            if(tc.miefa?.daomo&&specTarget==='enemy')delayFear(state,actor,tc,logLines,skillText);
             logLines.push(`${actorName} 以${label}使 ${tb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】（${tpl.effect}）。`);
           }
         } else {
@@ -1390,7 +1427,15 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   }
 
   function dealDamage(tidIn: string, e: CombatEffect, hits = 1) {
-    const tid = hitRecipient(state, tidIn, opts.actorId);
+    const direct=spec.target==='enemy' && selected.length<=1 && e.tag==='deal' &&
+      !/不可拦截|强制阶段|处决|必中剧情|环境伤害/.test(skillText);
+    const dm=state.participants.B1?.miefa?.daomo;
+    const recipient=hitRecipient(state,tidIn,opts.actorId);
+    if(daomoMove && (recipient!==tidIn || decoy(state,state.participants[tidIn]))){
+      abandonDaomo(mf!,logLines,true);avoided.add(tidIn);return;
+    }
+    if(dm && direct && passage(state,actor,state.participants[recipient],logLines)){avoided.add(tidIn);return;}
+    const tid=dm && direct?redirectDaomo(state,actor,recipient,logLines):recipient;
     if (tid !== tidIn) {
       logLines.push(`${state.initialState[tid].name} 挺身替 ${state.initialState[tidIn]?.name ?? tidIn} 挡下攻击！`);
       if (duel) redirected.set(tidIn, tid);
@@ -1463,7 +1508,10 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         startTurn:state.round,durationTurns:1,combat:{actionTimed:true}});
     }
     if(mf && melee && contact.has(tid) && dmg>tc.curShield)contact.get(tid)!.body=true;
-    if(tc.miefa)dmg=miefaDefense(state,tc,magic,skillText,dmg,logLines);
+    const guard=dm && dmg>0 ? daomoGuard(state,actor,tc,skillText,logLines):0;
+    const oldBarrier=tc.miefa?.barrier??0;
+    if(tc.miefa)dmg=miefaDefense(state,tc,magic,skillText,dmg,logLines,guard);
+    else if(guard)dmg=Math.floor(dmg*(1-guard));
     const mlDirect=ml && (mlMove || opts.kind==='attack'&&!skill);
     if(mlDirect) dmg=beforeMolianHit(state,actor,tc,tidIn,mlMove,dmg,stance,logLines);
     if(scytheBattle)dmg=defendMolian(state,actor,tc,skill,dmg,melee,logLines,
@@ -1473,6 +1521,9 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       ? {...damageHp(state,tc,dmg,opts.actorId,true),absorbed:0}
       : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce');
     const shieldTag = absorbed > 0 ? `（护盾抵消 ${absorbed}）` : '';
+    const connected=absorbed>0 || lost>0 && tc.raidArmorDamage==null || oldBarrier>(tc.miefa?.barrier??0) || (stance==='parry' && pipe.dmg>0);
+    if(daomoMove && !connected)contact.delete(tid);
+    if(!daomoMove && mf?.daomo?.charged && melee && tid===tidIn && connected)thunderFollowUp(state,mf,tc,logLines);
     const pierceTag = e.tag === 'pierce' ? '（穿透）' : '';
     logLines.push(`${actorName} ${label}${crit ? '·暴击' : ''} 命中 ${tb.name}，造成 ${lost} 点伤害${note}${shieldTag}${pierceTag}${envTag}。`);
     addStat(actor, 'dealt', lost + absorbed); addStat(tc, 'taken', lost + absorbed); noteMaxHit(state, opts.actorId, tid, lost + absorbed, label + (crit ? '·暴击' : ''));   // 打掉的护盾也算输出
@@ -1486,7 +1537,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         + '（减伤 ' + Number(reduction.toFixed(1)) + '%）' + (modifiers.length ? ' · ' + modifiers.join(' · ') : '') + '。');
     }
     if (duel && hits > 1) logLines.push('  ↳ 连击 ' + hits + ' 段，合并结算。');
-    if (duel && !open && !applied.has(tid) && tc.curHp > 0 && lost + absorbed > 0) {
+    if (duel && !open && !applied.has(tid) && tc.curHp > 0 && lost + absorbed > 0 && !(daomoMove&&immune(state,tc))) {
       const rawPoise = poiseDamage(actorBlock, tb, e, magic, power / Math.max(1, atkTier), skillText);
       const impact = Math.round(rawPoise * (tc.defending ? .5 : stance === 'parry' && !magic ? .25 : 1));
       const charging = tc.charging?.name;
@@ -1494,8 +1545,9 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       logLines.push(broke ? tb.name + ' 韧性崩溃，露出破绽！' + (charging ? '「' + charging + '」蓄力被打断。' : '') :
         '  ↳ 破韧 ' + impact + '，' + tb.name + ' 剩余韧性 ' + tc.poise + '。');
     }
+    if(daomoMove)connectDaomo(state,actor,tc,connected,stance|| (tc.defending?'defend':''),!!contact.get(tid)?.channeling,logLines);
     if(tc.miefa && melee && lost>0)miefaCounter(state,tc,actor,logLines,miefaDamage);
-    if (stance === 'counter' && tc.curHp > 0 && actor.curHp > 0) {
+    if (stance === 'counter' && tc.curHp > 0 && actor.curHp > 0 && !daomoCounter(state,tc,logLines)) {
       const riposte = damagePipeline({ base: effCombatStats(tc, tb).patk * .85, atkTier: tb.patk, defTier: effCombatStats(actor, actorBlock).pdef, duelSource: tb, targetDefending: actor.defending }).dmg;
       const blocked = Math.min(actor.curShield, riposte);
       actor.curShield -= blocked;

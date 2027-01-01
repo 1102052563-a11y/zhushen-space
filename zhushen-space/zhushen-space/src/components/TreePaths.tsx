@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { nodeCostFor, nodeMaxRank } from '../systems/skillTree';
 import { MIEFA_TREE_ID } from '../systems/miefaTree';
 import { MOLIAN_TREE_ID } from '../systems/molian';
@@ -11,6 +11,7 @@ const marks = {
   blood: 'M12 2Q3 13 5 17A7.5 7.5 0 0 0 19 17Q21 13 12 2ZM9 15q0 3 3 3',
   chain: 'M2 5Q9 4 8 9L4 21M22 5Q15 4 16 9l4 12M6 15q6 11 12 0',
   sword: 'M6 18 18 6l3-3-1 6L9 20M3 13l8 8M4 20l3-3',
+  daomo: 'M4 21 9 16M6 13l5 5M8 14 21 2q-2 8-11 14M3 12l9-9M15 21l6-9',
   shield: 'M12 2 4 5v6q0 6 8 11 8-5 8-11V5ZM12 6v11m-4-7h8',
   moon: 'M20 15A9 9 0 1 1 9 3a8 8 0 0 0 11 12ZM16 3v7m-3-4h6',
   flame: 'M13 2C6 5 10 10 4 12q-2 9 8 10c8 0 10-8 6-14l-3 4c1-5 0-8-2-10Zm-1 11-3 5 3 3 3-3Z',
@@ -31,6 +32,7 @@ function branchMark(label: string, i: number): keyof typeof marks {
   if (label === '破空影') return 'star';
   if (label === '噬魔影') return 'flame';
   if (label === '极之影') return 'sword';
+  if (label === '刀魔') return 'daomo';
   if (/盾|御甲|铁卫|防|护/.test(label)) return 'shield';
   if (/剑|刀|斩|刃|枪/.test(label)) return 'sword';
   if (/影|月|暗|夜|禁忌/.test(label)) return 'moon';
@@ -43,6 +45,7 @@ function Seal({ name }: { name: keyof typeof marks }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinejoin="round" strokeLinecap="round"><path d={marks[name]} /></svg>;
 }
 const tint = (color?: string) => ({ '--path-tint': color || 'rgb(var(--c-god))' }) as CSSProperties;
+const useViewportEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 export default function TreePaths({ tree, ranks, selectedId, availableIds, expressBranches, onNodeClick, highlightConstId, craft }: TreeCanvasProps & { craft: boolean }) {
   const graph = useMemo(() => treeRoutes(tree), [tree]);
@@ -55,25 +58,25 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
   const refs = useRef(new Map<string, HTMLButtonElement>());
   const active = selectedId && !graph.common.has(selectedId) ? graph.byId.get(selectedId)?.branch : undefined;
   const first = (tree.id === MOLIAN_TREE_ID ? account?.molian?.route : account?.miefa?.route) ?? graph.routes[0]?.id ?? '';
-  const branch = filter ?? (compact ? active ?? first : '');
+  const branch = filter && !graph.routes.some(b => b.id === filter) ? '' : filter ?? (compact ? active ?? first : '');
   const layout = useMemo(() => placeRoutes(graph, branch), [graph, branch]);
   const trail = precedingNodes(graph, focus ?? selectedId);
   const highlight = tree.constellations?.find(c => c.id === highlightConstId);
   const routeById = new Map(graph.routes.map((route, i) => [route.id, { ...route, icon: branchMark(route.name, i) }]));
   const rank = (id: string) => Math.max(0, Math.floor(ranks?.[id] ?? 0));
-  useLayoutEffect(() => {
+  useViewportEffect(() => {
     const box = viewport.current;
     if (!box) return;
-    const resize = () => setCompact(box.clientWidth < 480 || graph.routes.length > 5 && box.clientWidth < graph.routes.length * 180);
+    const resize = () => setCompact(box.clientWidth < 480 || graph.routes.length >= 5 && box.clientWidth < graph.routes.length * 180);
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(box);
     return () => observer.disconnect();
   }, [graph]);
-  useLayoutEffect(() => {
+  useViewportEffect(() => {
     if (active && branch && active !== branch && graph.routes.some(b => b.id === active)) setFilter(active);
   }, [active, branch, graph]);
-  useLayoutEffect(() => {
+  useViewportEffect(() => {
     const selected = selectedId ? refs.current.get(selectedId) : undefined;
     if (selected) selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // 收起详情后保留分支滚动位置。切换分支由 choose 主动回到顶部。
@@ -132,12 +135,13 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
           const mark = root ? 'core' : node.socket ? 'gem' : node.sink ? 'infinite' : node.kind === 'capstone' ? 'crown'
             : node.grants?.recipe ? 'book' : major ? 'star' : route?.icon ?? (craft ? 'anvil' : tree.id === MOLIAN_TREE_ID ? 'scythe' : 'sword');
           const cost = nodeCostFor(node, { level:1, expressBranches }, {
-            activeTreeId: tree.id, ranks, miefaCarry:account?.miefaCarry,
+            activeTreeId: tree.id, ranks, miefa:account?.miefa, miefaCarry:account?.miefaCarry,
           });
           const state = node.socket ? current ? '已镶嵌' : '星核位' : cap ? '已点满' : ready
             ? current ? '可升级' : cost ? '可点亮' : '免费点亮' : current ? '已点亮' : '未点亮';
           const name = String(node.name || node.id);
           const displayName = node.socket && route && name.startsWith(route.name) ? route.name : name;
+          const scar = tree.id === MIEFA_TREE_ID && node.id === 'D2' && account?.miefa?.daomo?.revealed;
           return <button type="button" key={node.id} data-node={node.id} className="path-node" aria-pressed={selected}
             data-kind={root ? 'root' : node.socket ? 'socket' : major ? 'major' : node.grants?.recipe ? 'recipe' : 'minor'}
             data-trail={trail.has(node.id)} data-highlight={highlight?.nodeIds.includes(node.id)}
@@ -146,8 +150,8 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
             style={{ ...tint(route?.color), left: x*100+'%', top: y, width: 'calc(' + span*100 + '% - 8px)' }}
             onMouseEnter={() => setFocus(node.id)} onMouseLeave={() => setFocus(undefined)}
             onClick={() => onNodeClick?.(node.id)}
-            title={name + ' · ' + state} aria-label={name + '，' + state + (node.socket ? '' : '，消耗 ' + cost + ' 潜能')}>
-            <span className="path-seal"><Seal name={mark} /></span>
+            title={name + ' · ' + state + (scar ? ' · 刀痕已显形' : '')} aria-label={name + '，' + state + (node.socket ? '' : '，消耗 ' + cost + ' 潜能') + (scar ? '，刀痕已显形' : '')}>
+            <span className="path-seal"><Seal name={scar ? 'daomo' : mark} /></span>
             <strong>{displayName}</strong>
             <small>{node.socket || cap || (!cost && ready) ? state : <>{current}/{node.sink ? '∞' : max}<i />{cost} 潜能</>}</small>
           </button>;

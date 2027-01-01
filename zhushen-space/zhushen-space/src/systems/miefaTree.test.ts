@@ -5,7 +5,7 @@ import { useItems } from '../store/itemStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useSkillTree, skillTreeProgress, playerTreeAttrBonus, playerGrowthSummary, activeMiefaTree, acquiredMiefa, migrateSkillTreeProgress, nodeEffectiveGrant, type CharTreeProgress } from '../store/skillTreeStore';
 import { allNonSinkMaxed, canRankUp, nodeMaxRank, nodeCostFor, treeAttrDelta, validateTree } from './skillTree';
-import { MIEFA_LEGACY_ID, MIEFA_TREE_ID, buildMiefaTree, miefaLegacyReview, miefaHasLegacy, lingyingEffect, isMiefaSpell } from './miefaTree';
+import { MIEFA_LEGACY_ID, MIEFA_TREE_ID, visibleMiefaTree, buildMiefaTree, miefaLegacyReview, miefaHasLegacy, lingyingEffect, isMiefaSpell } from './miefaTree';
 import { currentPlayerStats } from './playerVitals';
 import { settleSkillUpgrade } from './skillTraining';
 import { newMiefa, type MiefaRoute, type MiefaState } from './miefa';
@@ -238,7 +238,10 @@ describe('灭法之影·四道传承', () => {
   });
 
   it('主道星座、四点无尽和免费起点不受传承价改写', () => {
-    const t=tree();
+    const t=visibleMiefaTree(tree());
+    expect(tree().nodes.filter(n=>n.socket)).toHaveLength(6);
+    expect(tree().constellations).toHaveLength(6);
+    expect(tree().nodes).toHaveLength(58);
     expect(t.nodes.filter(n=>n.socket)).toHaveLength(5);
     expect(t.constellations).toHaveLength(5);
     expect(t.nodes).toHaveLength(51);

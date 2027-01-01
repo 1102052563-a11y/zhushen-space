@@ -4,9 +4,10 @@ import {
   remember, rooted, route, tell, upkeep, used, type MiefaHit,
 } from './miefaCombat';
 import { placeBlock } from './miefaCombatHits';
+import { daomoMoves, type DaomoForecast } from './daomoCombat';
 
 export const MIEFA_PREFIX='mf:';
-export type MiefaMove = {name:string; cost:number; target:'self'|'ally'|'enemy'; note:string; locked:string; power:number; jumps:number};
+export type MiefaMove = {name:string; cost:number; target:'self'|'ally'|'enemy'; note:string; locked:string; power:number; jumps:number; daomo?:DaomoForecast};
 export function miefaMoves(b:BattleState, a:Combatant, target?:Combatant, afterStart=false):MiefaMove[] {
   const m=a.miefa;
   if(!m)return [];
@@ -107,7 +108,8 @@ export function miefaMoves(b:BattleState, a:Combatant, target?:Combatant, afterS
   if(has(m,'回星穿阵'))add('回星穿阵',10,'弹射三人，共用一份燃能','enemy',1.1,'',3);
   if(has(m,'同影分守'))add('同影分守',5,'留下一具警戒替身，护住队友一次','ally',0,once('同影分守'));
   if(has(m,'封刃听息'))add('封刃听息',0,'放弃追击，显露不可斩原因','enemy');
-  if(has(m,'断后收势'))add('断后收势',0,'收势并为队友掩护','ally');
+  if(has(m,'断后收势') && !m.daomo)add('断后收势',0,'收势并为队友掩护','ally');
+  if(m.daomo && !afterStart)moves.push(...daomoMoves(b,a,target));
   if(has(m,'断契留人') && has(m,'技法绝对极限'))add('断契留人',0,'解除队友身上已查明的契约关联','ally',0,!target?.status.some(v=>v.source && /契约|寄生/.test(v.name))&&'未查明关联');
   return moves;
 }

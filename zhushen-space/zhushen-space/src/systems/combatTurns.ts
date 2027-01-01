@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { describeCombatAction } from './combatProse';
 import { blockedSkill } from './miefaCombat';
+import { getMiefaCombat } from './miefaRuntime';
+import { checkDaomo } from './daomoCombatEffects';
 import { MOLIAN_PREFIX, molianMoves, blockedMolianSkill } from './molianCombat';
 import { MIEFA_PREFIX, miefaMoves } from './miefaCombatActions';
 import { specialAction } from './combatSpecial';
@@ -34,6 +36,9 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   const { kind, targetIds, skillId, line, itemId } = action;
   let isStatusCast=false;
   const actor=state.participants[actorId];
+  const automatic=!!useCombat.getState().config.autoBattle;
+  const d=actor?.miefa?.daomo;
+  if(d && kind==='flee' && (d.trapped??0)>actor.miefa!.steps)return;
   if(kind==='skill' && !actor?.charging){
     if(skillId?.startsWith(MOLIAN_PREFIX)) {
       if(!actor?.molian || useCombat.getState().config.autoBattle || targetIds.length!==1)return;
@@ -51,6 +56,13 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
     if(skillId?.startsWith(MIEFA_PREFIX)) {
       const move=miefaMoves(state,actor,state.participants[targetIds[0]]).find(v=>MIEFA_PREFIX+v.name===skillId);
       if(!move || move.locked)return;
+      if(move.daomo){
+        if(checkDaomo(state,actor,move.name,targetIds,itemId,automatic)?.reason)return;
+        if(d?.weapon && !move.daomo.release && move.name!=='压影出刀'){
+          const current=getMiefaCombat(actorId);
+          if(!current?.bladeReady||current.state.weapon!==d.weapon||current.state.route!=='daomo')return;
+        }
+      }
       isStatusCast=!move.power;
     } else if(sk && blockedSkill(actor.miefa,sk))return;
   }
@@ -66,7 +78,7 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   const victor = runStateTransaction('战斗行动', () => {
     const b1HpBefore = state.participants?.['B1']?.curHp;   // 自定义能量条·战斗累积：记 B1 出手前 HP（settleAction 克隆入参，不会被改）
     const beforeEnergy = useResource.getState();
-    const out = settleAction({ state, actorId, kind, targetIds, skillId, itemId });
+    const out = settleAction({ state, actorId, kind, targetIds, skillId, itemId, automatic });
     if (out.consumedItem) {
       const reverseItem = takeCombatItem(actorId, out.consumedItem.id, out.consumedItem.qty);
       if (reverseItem) reverse.push(reverseItem);
@@ -255,6 +267,10 @@ export function useCombatTurns(ctx: Context) {
       if (isPC) return;                                          // 保险：被玩家控的不自动
       void runNpcTurn(b, cur);                                       // NPC / AI 托管队友回合
     } else if (b.stage === 'awaiting_player' && C.config.autoBattle && isPC && !cur.startsWith('MP_')) {
+      const m=b.participants[cur]?.miefa;
+      if(m?.daomo && (m.report.corruption>=60 || m.daomo.warning || m.daomo.residual)){
+        C.setConfig({autoBattle:false});return;
+      }
       void runNpcTurn(b, cur);                                       // 自动战斗：本地玩家回合也由本地 AI 代打
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

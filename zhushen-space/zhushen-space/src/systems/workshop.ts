@@ -19,6 +19,7 @@ import { usePlayer } from '../store/playerStore';
 import { buildPlayerSnapshot } from './mpSnapshot';
 import { useSettings, parseWorldBook, type WorldBook } from '../store/settingsStore';
 import { useSkillTree, type TreeDef } from '../store/skillTreeStore';
+import { visibleMiefaTree } from './miefaTree';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useLoadout } from '../store/loadoutStore';
 import { useCreationTemplates, type CreationTemplateData } from '../store/creationTemplateStore';
@@ -268,8 +269,13 @@ export const KINDS: Record<WorkshopKindId, WorkshopKindDef> = {
   },
   skillTree: {
     id: 'skillTree', label: '技能树模板', emoji: '🌳', group: '模板',
-    listLocal: () => Object.values(useSkillTree.getState().trees).map((t) => ({ id: t.id, name: t.title || t.profession })),
-    pack: (id) => { const t = useSkillTree.getState().trees[id]; return t ? { payload: t, name: t.title || t.profession } : null; },
+    listLocal: () => Object.values(useSkillTree.getState().trees).map((t) => ({ id: t.id, name: visibleMiefaTree(t,useSkillTree.getState().progress.B1?.miefa).title || t.profession })),
+    pack: (id) => {
+      const st=useSkillTree.getState(), tree=st.trees[id];
+      if(!tree)return null;
+      const t=visibleMiefaTree(tree,st.progress.B1?.miefa);
+      return { payload:t,name:t.title||t.profession };
+    },
     install: (payload) => useSkillTree.getState().upsertTree({ ...(payload as TreeDef), source: 'manual' }),
   },
   subProfTree: {

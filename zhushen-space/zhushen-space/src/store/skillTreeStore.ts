@@ -4,7 +4,7 @@ import { debouncedStorage } from '../systems/compressedStorage';   // 合并写�
 import type { CharacterData, Skill, Trait } from './characterStore';
 import { nameEq, useCharacters } from './characterStore';
 import type { GrowthTarget } from '../systems/growthLinks';
-import { indexProgress, migratePages, resolvePage, selectPage, type TreeAccount } from '../systems/treeProgress';
+import { indexProgress, migratePages, resolvePage, selectPage, type TreeAccount, type TreePage } from '../systems/treeProgress';
 import { usePlayer } from './playerStore';
 import { equipmentGradeNumber, useItems } from './itemStore';
 import { isLoanItem } from '../systems/mpExchangeGuard';
@@ -19,15 +19,16 @@ import {
 import { registerTreePool } from '../systems/treePool';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { recordPanelFact } from '../systems/panelHistory';
-import { connectMiefaPath, miefaAfterRank, miefaGate, type MiefaState } from '../systems/miefa';
+import { daomoReady, connectMiefaPath, miefaAfterRank, miefaGate, type MiefaState } from '../systems/miefa';
 import { heritageStatBonus } from '../systems/miefaHeritage';
 import { grantKey, miefaStamp, switchMiefaLoadout, type MiefaArchive } from '../systems/miefaLoadout';
 import { attrCapForTier } from '../systems/derivedStats';
 import {
-  buildMiefaTree, MIEFA_TREE_ID, MIEFA_LEGACY_ID, MIEFA_LEGACY_TITLE,
+  buildMiefaTree, visibleMiefaTree, MIEFA_TREE_ID, MIEFA_LEGACY_ID, MIEFA_LEGACY_TITLE,
   miefaHasLegacy, miefaLegacyReview, type MiefaReview, lingyingEffect, LINGYING_DESC, miefaSkillBlock, recordedLevel,
 } from '../systems/miefaTree';
 import { useCombat } from './combatStore';
+import { daomoTreeDelta, planDaomoTransfer, preserveHiddenTree, type Preview } from '../systems/daomoTransfer';
 import { MOLIAN_TREE_ID, newMolian, type MolianRoute, type MolianState } from '../systems/molian';
 import { buildMolianTree, molianAfterRank, molianGate } from '../systems/molianTree';
 import { allowedWeapon } from '../systems/molianHeritage';
@@ -66,7 +67,7 @@ export function playerGrowthSummary(charId = 'B1', level = 1, tier?: string): st
   if (tree.id===MOLIAN_TREE_ID && !acquiredMolian(charId)) return '';
   const ch = useCharacters.getState().characters['B1'];
   const expressBranches = expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits));
-  return growthSummary(tree, prog, { level, tier, expressBranches, charId });
+  return growthSummary(visibleMiefaTree(tree,prog.miefa), prog, { level, tier, expressBranches, charId });
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -139,6 +140,7 @@ export interface CharTreeProgress extends TreeAccount {
   miefa?: MiefaState;
   miefaCarry?: Record<string,MiefaReview>;
   miefaArchive?: MiefaArchive;
+  daomoPast?: { route:string; page:TreePage; cards:MiefaArchive; credit:Record<string,number[]> };
   molian?: MolianState;
   molianArchive?: MolianArchive;
   activeTreeId?: string;
@@ -148,7 +150,7 @@ export interface CharTreeProgress extends TreeAccount {
   upgrades?: Record<string, NodeGrants>;  // 大节点 rank2/3 升级后的技能/天赋（覆盖 node.grants 显示，与技能栏一致）
   constellationsGranted?: string[];  // 已发放成型奖励的星座 id（防重复发放 + 洗点回滚）
   constellationUpgrades?: Record<string, NodeGrants>;  // 星座觉醒奖励的 AI 强化版（覆盖模板 reward 显示）
-  sockets?: Record<string, { itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }>;  // 星核镶嵌位 id → 已嵌入的星核(+生成的链节点 id+是否激活)
+  sockets?: Record<string, { itemId?:string; itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }>;  // 星核镶嵌位 id → 已嵌入的星核(+生成的链节点 id+是否激活)
   aiBonusPP: number;        // 兑换/任务/奇遇额外潜能点累计
   exchangedPP?: number;     // 累计【乐园币兑换】出的潜能点数（用于"越买越贵"递增定价，单调不减）
   spent: number;            // 已花潜能点（= Σ rank×cost）
@@ -180,11 +182,14 @@ export function nodeEffectiveGrant(progress: CharTreeProgress | undefined, node:
   return { ...base, skill, trait: (tr?.miefaOnly && archive?.traits.find(v=>grantKey(v)===tr.miefaOnly)) || trait };
 }
 
-export function migrateSkillTreeProgress(raw: CharTreeProgress, trees: Record<string, TreeDef>, charId = 'B1'): CharTreeProgress {
+export function migrateSkillTreeProgress(raw: CharTreeProgress, trees: Record<string, TreeDef>, charId = 'B1', loading = true): CharTreeProgress {
   // 旧档 A0、B3 等编号早于魔镰，多棵树共享，不能用新模板抢占原有归属。
   const candidates=!raw.byTree&&!raw.molian&&trees[MOLIAN_TREE_ID]?
     Object.fromEntries(Object.entries(trees).filter(([id])=>id!==MOLIAN_TREE_ID)):trees;
-  const p = migratePages(raw, candidates, useCharacters.getState().characters[charId]);
+  let p = migratePages(raw, candidates, useCharacters.getState().characters[charId]);
+  if(loading && p.miefa?.route && p.miefa.route!=='daomo' && p.miefa.daomoLegacy===undefined)
+    p={...p,miefa:{...p.miefa,daomoLegacy:!p.daomoPast}};
+  if(p.target && !visibleGrowthTarget(p) && p.activeTreeId===MIEFA_TREE_ID) p={...p,target:undefined};
   if (p.activeTreeId===MOLIAN_TREE_ID && (charId!=='B1'||!p.molian)) return selectPage(p);
   // 旧版只浏览过五脉的空白档没有选择过四道传承，不能替玩家开启新主修。
   if (p.activeTreeId === MIEFA_LEGACY_ID && !miefaHasLegacy(p)) return selectPage(p);
@@ -195,7 +200,7 @@ export function skillTreeProgress(charId = 'B1', treeId?: string) {
   const { progress, trees } = useSkillTree.getState();
   const current = progress[charId];
   if (!current) return;
-  const p = migrateSkillTreeProgress(current, trees, charId);
+  const p = migrateSkillTreeProgress(current, trees, charId, false);
   const page = !treeId || p.activeTreeId === treeId ? p : selectPage(p, treeId);
   // 角色可能已经修复了原技能或旧档归属。预览和实际投入均从当前实体核对，不写回预览。
   if (page.activeTreeId===MOLIAN_TREE_ID) return {...page,molianWeaponUnavailable:missingMolianWeapon(page.molian)};
@@ -269,7 +274,14 @@ export function switchMolianRoute(route:MolianRoute,next:MolianState) {
   return runStateTransaction('魔镰换修',()=>writeMolian(next,route));
 }
 
+export function visibleGrowthTarget(p?:CharTreeProgress) {
+  const t=p?.target;
+  if(t?.treeId===MIEFA_TREE_ID && t.nodeId.startsWith('daomo.') &&
+     (p?.activeTreeId!==MIEFA_TREE_ID || !p.ranks?.A0 || !p.miefa?.daomo?.revealed)) return;
+  return t;
+}
 export function setGrowthTarget(target?: GrowthTarget) {
+  if(target?.treeId===MIEFA_TREE_ID && !visibleGrowthTarget({...useSkillTree.getState().progress.B1,target})) return;
   useSkillTree.setState(s => ({ progress: { ...s.progress, B1: { ...(s.progress.B1 ?? newProgress()), target } } }));
 }
 
@@ -426,6 +438,94 @@ const BUILTIN_MOLIAN: TreeDef = autoLayout(validateTree(buildMolianTree()).tree)
 const BUILTIN_TREES: TreeDef[] = [BUILTIN_JIANSHI, BUILTIN_MIEFA, LEGACY_MIEFA, BUILTIN_MOLIAN];
 
 // 把旧能力关联到新树时，首笔费用为零。技能本身、旧树进度和实际支出仍归原记录。
+export function daomoTreeMergePreview(tree:TreeDef):Preview|undefined {
+  const change=daomoTreeDelta(tree,BUILTIN_MIEFA);
+  if(!change)return;
+  const valid=validateTree(change.merged);
+  return {desc:change.desc,lock:change.lock||(!valid.ok?valid.errors.join('、'):undefined)};
+}
+
+export function mergeDaomoTree():boolean {
+  return runStateTransaction('技能树学习',()=>{
+    const st=useSkillTree.getState(),tree=st.trees[MIEFA_TREE_ID];
+    if(!tree||!acquiredMiefa()?.daomo?.revealed||useCombat.getState().battle.active)return false;
+    const delta=daomoTreeDelta(tree,BUILTIN_MIEFA);
+    if(!delta||daomoTreeMergePreview(tree)?.lock)return false;
+    st.upsertTree(delta.merged);
+    recordPanelFact('技能树学习',delta.desc);
+    return true;
+  });
+}
+
+export function upgradeMiefaDefinition(trees:Record<string,TreeDef>) {
+  const old=trees[MIEFA_TREE_ID];
+  if(!old||old.userEdited||old.version>=BUILTIN_MIEFA.version)return trees;
+  const delta=daomoTreeDelta(old,BUILTIN_MIEFA);
+  return {...trees,[MIEFA_TREE_ID]:delta?.lock?old:delta?.merged??{...old,version:BUILTIN_MIEFA.version}};
+}
+
+export function daomoTransferPreview():Preview {
+  const st=useSkillTree.getState(),p=st.progress.B1,tree=st.trees[MIEFA_TREE_ID],s=acquiredMiefa();
+  const owner=useCharacters.getState().characters.B1;
+  const deny=(lock:string)=>({lock,desc:''});
+  if(!s||!owner||!tree)return deny('请在灭法传承内操作');
+  if(useCombat.getState().battle.active)return deny('战斗结束后才可定道');
+  if(daomoTreeDelta(tree,BUILTIN_MIEFA))return deny('请先确认合入第五道的缺失节点');
+  if(s.route==='daomo'||p.daomoPast||s.route&&s.daomoLegacy===false)return deny('已经定道，本角色不能再次补选');
+  if(s.form==='致命绽放'||s.choice.seal==='封禁'||['half','full'].includes(s.vessel))return deny('原有载体或永久改造不可撤销');
+  if(!s.route)return {desc:''};
+  const plan=planDaomoTransfer(p,tree,owner);
+  return {desc:plan.desc,lock:plan.lock};
+}
+
+// 仅在改道和新考核通过时自动承接已付清的同级节点。缺资格、差价和精进都等待本人操作。
+// 使用原学习事务取得真实技能、账本、星座，避免另造一条免门槛发放路径。
+function claimPaidDaomoRanks(){
+  const st=useSkillTree.getState(),tree=st.trees[MIEFA_TREE_ID];
+  for(const id of ['daomo.R1','daomo.R2','daomo.R3','daomo.R4','daomo.R5']){
+    const node=tree.nodes.find(n=>n.id===id);
+    if(!node)continue;
+    const limit=st.progress.B1.daomoPast?.credit[id]?.length??0;
+    for(let i=0;i<limit;i++){
+      const p=useSkillTree.getState().progress.B1,owner=useCharacters.getState().characters.B1;
+      if(nodeRank(p,id)>=limit || (nodeRank(p,id)>0&&isBigNode(node)))break;
+      const expressBranches=expressBranchIds(tree,ownedNameSet(owner.skills,owner.traits));
+      const ctx={level:usePlayer.getState().profile.level,expressBranches};
+      if(nodeCostFor(node,ctx,p)!==0||!st.rankUpNode('B1',id))break;
+    }
+  }
+}
+
+/** 由技能树面板确认。战报、正文、旧档迁移均不具备定道权限。 */
+export function saveMiefaState(s:MiefaState,confirmDaomo=false):void {
+  const st=useSkillTree.getState(),p=st.progress.B1,old=p?.miefa;
+  if(!p||p.activeTreeId!==MIEFA_TREE_ID)throw Error('请先激活灭法传承');
+  const changed=old?.route!==s.route;
+  const founding=old?.route==='duanhun'&&s.route==='jizhi'&&s.done.includes('found')&&!old.done.includes('found');
+  if(changed&&old?.route&&s.route!=='daomo'&&!founding)throw Error('已定主道不可更换');
+  let next:CharTreeProgress={...p,miefa:s};
+  if(changed&&s.route==='daomo'){
+    const preview=daomoTransferPreview();
+    if(!confirmDaomo||preview.lock||!old||!daomoReady(old)||!daomoReady(s)||
+       !['A1','A4','B2','D2','D3'].every(id=>p.ranks[id]>0))throw Error(preview.lock||'请先亲自完成试道并确认选择');
+    if(old.route){
+      const plan=planDaomoTransfer(p,st.trees[MIEFA_TREE_ID],useCharacters.getState().characters.B1);
+      s.nodes=s.nodes.filter(id=>!plan.belongs(id));
+      s.done=s.done.filter(id=>id!=='daomo.mid'&&id!=='daomo.final');
+      delete s.choice.focus;
+      delete s.choice.soul;
+      delete s.traits['技法初始上限'];
+      delete s.traits['技法上限增量'];
+      next={...plan.after,miefa:s};
+      useCharacters.setState(chars=>({characters:{...chars.characters,B1:plan.hero}}));
+    }
+  }
+  if(s.route)s.daomoLegacy=(changed&&!founding)||s.route==='daomo'?false:(old?.daomoLegacy??true);
+  const progress=indexProgress(st.progress,{...st.progress,B1:next},st.trees);
+  useSkillTree.setState({progress});
+  if(next.daomoPast&&s.route==='daomo'&&(changed||['daomo.mid','daomo.final'].some(k=>s.done.includes(k)&&!old?.done.includes(k))))claimPaidDaomoRanks();
+}
+
 function carryMiefa(p:CharTreeProgress, trees:Record<string,TreeDef>, ch?:CharacterData) {
   const carry = { ...p.miefaCarry };
   for (const item of miefaLegacyReview(p,trees,ch)) {
@@ -451,13 +551,19 @@ function missingMiefaWeapon(p:CharTreeProgress, trees:Record<string,TreeDef>, ch
   return grade !== 1 && !(grade > 0 && miefaLegacyReview(p,trees,ch).some(r => r.id === 'A4' && r.status === '可沿用'));
 }
 
-function canEmbed(tree:TreeDef|undefined, p:CharTreeProgress, id:string) {
+function canEmbed(tree:TreeDef|undefined, p:CharTreeProgress, id:string, core?:import('../systems/skillTree').SocketCore) {
   const slot = tree?.nodes.find(n => n.id === id && n.socket);
   if (!tree || !slot) return false;
   if(tree.id===MOLIAN_TREE_ID)return !!p.ranks.A0 && !useCombat.getState().battle.active && !molianGate(slot,p.molian) &&
     slot.prereqs.every(parent=>nodeRank(p,parent)>0);
   if (tree.id === MIEFA_LEGACY_ID) return miefaHasLegacy(p) && !p.miefa?.nodes.includes('A0');
   if (tree.id !== MIEFA_TREE_ID) return true;
+  if(useCombat.getState().battle.active)return false;
+  if(slot.branch==='daomo'){
+    const item=useItems.getState().items.find(i=>i.id===core?.itemId);
+    if(!item||item.name!==core?.itemName||item.archived||item.quantity<=0||isLoanItem(item))return false;
+    if(Object.entries(p.sockets??{}).some(([other,v])=>other!==id&&v.active!==false&&v.itemId===item.id))return false;
+  }
   return !!p.ranks.A0 && !miefaGate(id,p.miefa) && (slot.branch === 'trunk' || slot.branch === p.miefa?.route) &&
     slot.prereqs.every(parent => nodeRank(p,parent) > 0);
 }
@@ -551,7 +657,7 @@ export const useSkillTree = create<SkillTreeState>()(
       trees: Object.fromEntries(BUILTIN_TREES.map((t) => [t.id, t])),
       progress: {},
 
-      upsertTree: (tree) => set((s) => ({ trees: { ...s.trees, [tree.id]: tree } })),
+      upsertTree: (tree) => set((s) => ({ trees: { ...s.trees, [tree.id]: preserveHiddenTree(s.trees[tree.id],tree,s.progress.B1?.miefa) } })),
 
       removeTree: (id) => runStateTransaction('删除技能树', () => set((s) => {
         if(id===MOLIAN_TREE_ID && useCombat.getState().battle.active)return s;
@@ -568,7 +674,7 @@ export const useSkillTree = create<SkillTreeState>()(
         if (!Object.hasOwn(s.trees, treeId)) return s;
         const p = migrateSkillTreeProgress(s.progress[charId] ?? newProgress(), s.trees, charId);
         if(treeId===MOLIAN_TREE_ID && charId!=='B1')return s;
-        if((treeId===MOLIAN_TREE_ID||p.activeTreeId===MOLIAN_TREE_ID)&&useCombat.getState().battle.active)return s;
+        if((treeId===MOLIAN_TREE_ID||p.activeTreeId===MOLIAN_TREE_ID||treeId===MIEFA_TREE_ID||p.activeTreeId===MIEFA_TREE_ID)&&useCombat.getState().battle.active)return s;
         if (treeId === MIEFA_LEGACY_ID && !miefaHasLegacy(p)) return s;
         if (p.activeTreeId === treeId && p === s.progress[charId]) return s;
         return { progress: { ...s.progress, [charId]: changePage(charId,p,treeId) } };
@@ -730,7 +836,7 @@ export const useSkillTree = create<SkillTreeState>()(
         const molian=tree.id===MOLIAN_TREE_ID;
         if(molian&&(!activeMolianTree(charId)||useCombat.getState().battle.active||missingMolianWeapon(prog.molian)))return false;
         if (miefa) {
-          if (!prog.miefa || charId !== 'B1') return false;
+          if (!prog.miefa || charId !== 'B1' || useCombat.getState().battle.active) return false;
           if (nodeId === 'A4' && missingMiefaWeapon(prog,s.trees,ch)) return false;
           const carry = carryMiefa(prog,s.trees,ch);
           prog = { ...prog, miefaCarry:carry };
@@ -828,6 +934,7 @@ export const useSkillTree = create<SkillTreeState>()(
         if (!canRankUp(tree, nodeId, prog, ctx).ok || !nodeRank(prog, nodeId)) return false;
         const node = tree.nodes.find((n) => n.id === nodeId); if (!node) return false;
         const base = nodeEffectiveGrant(prog, node, charId);
+        if(tree.id===MIEFA_TREE_ID && useCombat.getState().battle.active)return false;
         if(tree.id===MOLIAN_TREE_ID && (useCombat.getState().battle.active||
           !isBigNode(node)||node.id==='A0'||upd.trait||!upd.skill||
           !ch?.skills.some(sk=>sk.molianGrant==='skill.'+nodeId)))return false;
@@ -940,7 +1047,7 @@ export const useSkillTree = create<SkillTreeState>()(
       // 星核镶嵌：嵌入（core 由 AI 据背包物品生成）；六维加成经 treeAttrDelta 自动入所有判定
       embedSocket: (charId, socketId, core) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
-        if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId)) return st;
+        if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId,core)) return st;
         return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...(cur.sockets ?? {}), [socketId]: { ...core, active: true } } } } };
       }),
 
@@ -950,12 +1057,12 @@ export const useSkillTree = create<SkillTreeState>()(
         const cur = st.progress[charId] ?? newProgress();
         const treeId = cur.activeTreeId; const tree = treeId ? st.trees[treeId] : undefined;
         if (!tree || !treeId) return st;
-        if (!canEmbed(tree,cur,socketId)) return st;
+        if (!canEmbed(tree,cur,socketId,core)) return st;
         if (tree.id === MIEFA_TREE_ID || tree.id === MOLIAN_TREE_ID) {
           // 专属树星核只作用于附近微星，不借生成的终端节点越过四道资格。
-          const { itemName,name,effect,ptAttr,radius } = core;
+          const { itemId,itemName,name,effect,ptAttr,radius } = core;
           return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...cur.sockets,
-            [socketId]: { itemName,name,effect,ptAttr,radius,active:true } } } } };
+            [socketId]: { itemId,itemName,name,effect,ptAttr,radius,active:true } } } } };
         }
         const socket = tree.nodes.find((n) => n.id === socketId); if (!socket) return st;
         const prevSocket = cur.sockets?.[socketId];
@@ -1019,8 +1126,8 @@ export const useSkillTree = create<SkillTreeState>()(
       // 重新装回同一件物品：直接复活(无 API、保留原链)。
       reactivateSocket: (charId, socketId) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
-        if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId)) return st;
         const core = cur.sockets?.[socketId]; if (!core) return st;
+        if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId,core)) return st;
         return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...(cur.sockets ?? {}), [socketId]: { ...core, active: true } } } } };
       }),
 
@@ -1035,7 +1142,7 @@ export const useSkillTree = create<SkillTreeState>()(
         const s = get();
         const prog = s.progress[charId]; if (!prog) return 0;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return 0;
-        if(tree.id===MOLIAN_TREE_ID&&useCombat.getState().battle.active)return 0;
+        if((tree.id===MOLIAN_TREE_ID||tree.id===MIEFA_TREE_ID)&&useCombat.getState().battle.active)return 0;
         const refund = respecMinorPoints(tree, prog);
         if (!Number.isSafeInteger(refund) || refund <= 0) return 0;
         const cost = refund * SKILLTREE_TUNING.respecCoinPerPoint;
@@ -1089,6 +1196,7 @@ export const useSkillTree = create<SkillTreeState>()(
         const p = (persisted ?? {}) as Partial<Pick<SkillTreeState, 'trees' | 'progress'>>;
         // 即使旧持久化对象先列出五脉，按职业查找也要优先命中新树。
         const trees: Record<string, TreeDef> = { [BUILTIN_JIANSHI.id]:BUILTIN_JIANSHI, [MIEFA_TREE_ID]:BUILTIN_MIEFA, [MOLIAN_TREE_ID]:BUILTIN_MOLIAN, ...(p.trees ?? {}) };
+        trees[MIEFA_TREE_ID]=upgradeMiefaDefinition(trees)[MIEFA_TREE_ID];
         for (const bt of BUILTIN_TREES) {   // 缺失则补入、旧版本则升级（保留用户自建树与解锁进度）
           const old = trees[bt.id];
           if (!old || (!old.userEdited && (old.version ?? 0) < bt.version)) trees[bt.id] = bt;   // 玩家改过的内置树(userEdited)不被版本升级覆盖 → 保住编辑

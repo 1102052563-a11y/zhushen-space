@@ -83,6 +83,14 @@ const paths: Path[] = [
     ultimate: ['破限初成','选定技法的可修上限提升5级，实际等级不变。未练满时保留额度，不可挪给别的技法。','被动'],
     award: ['返照','每世界一次，复盘一次真实失败，重演不产生战利品的训练，找出一个可修正的动作。'],
   },
+  {
+    id:'daomo', name:'刀魔', color:'#639ad4', desc:'灭法之影·疯狂。向刃中魔灵借力。两次实接后可以收刀、断招或为人开路。超过70%后不可逆。目睹刀痕不会锁定主道。',
+    first:['握刀','str'], second:['守心','con'],
+    entry:['借刃','锁定近战目标，刀魔化+6。实接后下一手对同一目标续刀。可放弃攻击回鞘，按一、二层斩势抵消下一次直接伤害的20%、35%。','主动','最大法力的4%'],
+    action:['斩压','消耗两层斩势，刀魔化+4。以130%系数攻击并截断可打断蓄力，无蓄力时可压住一次普通反击。','主动','最大法力的6%'],
+    ultimate:['开路','每战一次，消耗两层斩势，刀魔化+8。攻击守卫并为指定撤离者挡一次普通拦截。','奥义','最大法力的10%'],
+    award:['余势','每战首次因敌人脱离或替身断势，可在下一次本人行动时按一层就地回鞘。不能对新目标续刀。'],
+  },
 ];
 
 function talent([name, effect]: Ability): NodeGrants {
@@ -169,11 +177,25 @@ export function buildMiefaTree(): TreeDef {
     award('miefa.'+p.id, [key+'R2',key+'R3',key+'R5'], p.award);
   }
   return {
-    id:MIEFA_TREE_ID, profession:'灭法之影', title:'灭法之影·四道传承', version:1, source:'builtin', layout:'trunk',
+    id:MIEFA_TREE_ID, profession:'灭法之影', title:'灭法之影·四道传承', version:2, source:'builtin', layout:'trunk',
     branches: [{ id:'trunk', name:'共通主干', color:'#8db6de', desc:'传承初醒、青钢影与魔灵载体' },
       ...paths.map(({ id,name,color,desc }) => ({ id,name,color,desc }))],
     nodes, constellations,
   };
+}
+
+// 发现进度属于角色，不把带剧透的树定义直接交给预览、搜索或推荐。
+export function visibleMiefaTree(tree:TreeDef,state?:MiefaState):TreeDef {
+  if(tree.id!==MIEFA_TREE_ID) return tree;
+  const revealed=state?.eligible && state.nodes.includes('A0') && state.daomo?.revealed;
+  const title=/^灭法之影·[四五]道传承$/.test(tree.title??'') ?
+    (revealed?'灭法之影·五道传承':'灭法之影·四道传承') : tree.title;
+  if(revealed) return tree.title===title ? tree : {...tree,title};
+  const hidden=new Set(tree.nodes.filter(n=>n.branch==='daomo'||n.id.startsWith('daomo.')).map(n=>n.id));
+  if(!hidden.size && !tree.branches.some(b=>b.id==='daomo') && title===tree.title) return tree;
+  return {...tree,title,branches:tree.branches.filter(b=>b.id!=='daomo'),
+    nodes:tree.nodes.filter(n=>!hidden.has(n.id)).map(n=>n.prereqs?.some(id=>hidden.has(id))?{...n,prereqs:n.prereqs.filter(id=>!hidden.has(id))}:n),
+    constellations:tree.constellations?.filter(c=>c.id!=='miefa.daomo'&&!c.nodeIds.some(id=>hidden.has(id)))};
 }
 
 type LegacyData = Pick<CharTreeProgress, 'activeTreeId'|'byTree'|'ranks'|'legacyTreeId'|'pendingLegacy'>;
@@ -232,11 +254,11 @@ export function miefaLegacyReview(p: CharTreeProgress | undefined, trees: Record
   return rows;
 }
 
-// 无尽只要求必修、所选道、当前实际生效的星核延伸。选修能力和其他三道不挡毕业。
+// 无尽只要求必修、所选道、当前实际生效的星核延伸。选修能力和其他主道不挡毕业。
 export function miefaRequired(node: TreeNode, s: MiefaState, page?: Pick<TreePage,'ranks'|'sockets'>) {
   if (node.socket || node.sink || (node.branch !== 'trunk' && node.branch !== s.route)) return false;
   if (node.id === 'D3') return s.vessel === 'blade' && s.form !== '致命绽放' &&
-    (s.route === 'pokong' || !page?.ranks.D4);
+    (s.route === 'pokong' || s.route === 'daomo' || !page?.ranks.D4);
   if (node.id === 'D4') return !page?.ranks.D3 || s.form === '致命绽放' || s.vessel === 'full' || s.vessel === 'half';
   if (['E2','F3','G1'].includes(node.id)) return false;
   const socket = Object.values(page?.sockets ?? {}).find(v => v.chainNodeIds?.includes(node.id));

@@ -2,6 +2,7 @@ import { reportGenerationFailure } from '../systems/generationDiagnostics';
 import { TreeWorkspace } from './TreeWorkspace';
 import { MIEFA_TREE_ID, MIEFA_LEGACY_ID, miefaHasLegacy } from '../systems/miefaTree';
 import { MiefaPanel } from './MiefaPanel';
+import { useVisibleSkillTrees } from './useVisibleSkillTrees';
 import { MOLIAN_TREE_ID } from '../systems/molian';
 import { MolianPanel } from './MolianPanel';
 import { useState } from 'react';
@@ -49,7 +50,7 @@ async function aiJson(promptTask: 'starAwaken' | 'starCore', systemPrompt: strin
 /* 玩家技能树面板（主角 B1）：选职业树 → 花潜能点逐点点节点(3豆子) → 灌进技能/天赋 + 六维加成。 */
 
 export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
-  const trees = useSkillTree((s) => s.trees);
+  const { trees, source } = useVisibleSkillTrees();
   const current = useSkillTree((s) => s.progress.B1);
   const wallet = useTreeWallet();
   const focus = useGrowthFocus('skillTree');
@@ -181,7 +182,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       setUpgradingId(selNode.id); setUpMsg('技能正在升级中…');
       try {
         const upd = await aiUpgrade(selGrant, upReq.trim() || undefined);
-        if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
+        if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== source[tree.id] ||
             useCharacters.getState().characters.B1 !== b1) throw Error('角色或技能树已变更，未扣除潜能点');
         if (upd && useSkillTree.getState().applyNodeUpgrade('B1', selNode.id, upd)) setUpMsg('✓ 升级完成！技能栏已同步');
         else setUpMsg('升级失败（未返回有效内容）');
@@ -235,7 +236,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
         .map((n: any) => { const g = nodeEffectiveGrant(prog, n); return `${n.name}${g.skill ? `(技能:${g.skill.name})` : g.trait ? `(天赋:${g.trait.name})` : ''}`; }).join('、');
       const reward = await aiJson('starAwaken', CONSTELLATION_AWAKEN_PROMPT, `星座：${cst.name}\n组成节点：${members}\n当前模板奖励：${JSON.stringify(cst.reward ?? {})}\n请炼成更强的觉醒奖励 JSON。`);
       if (reward) {
-        if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
+        if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== source[tree.id] ||
             useCharacters.getState().characters.B1 !== b1) throw Error('角色或星座状态已变更，未写入奖励');
         setUpMsg(useSkillTree.getState().applyConstellationReward('B1', cst.id, reward) ? '✓ 觉醒完成！已入技能/天赋栏' : '觉醒失败');
       } else setUpMsg('觉醒失败（未返回有效内容）');
@@ -257,7 +258,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     setEmbeddingId(selNode.id); setSocketPick(false); setUpMsg('星核炼成 + 脉络生成中…');
     try {
       const raw = await aiJson('starCore', STARCORE_GEN_PROMPT, `物品信息（品级越高，星核与终端技能越强；越低则越弱）：\n${JSON.stringify({ name: item.name, category: item.category, grade: item.gradeDesc, effect: item.effect, affix: item.affix, combatStat: item.combatStat, intro: item.intro })}\n请据此炼成星核 + 终端大节点技能 JSON（效果强度随该物品品级递增）。`);
-      if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
+      if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== source[tree.id] ||
         useCharacters.getState().characters.B1 !== b1 || !useItems.getState().items.includes(item))
         throw Error('角色、星图或物品已变化，未嵌入星核');
       const c = (raw && typeof raw === 'object') ? (raw.core ?? raw) : null;   // 新格式 raw.core / 兼容旧顶层
@@ -265,7 +266,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       if (raw?.skill && typeof raw.skill === 'object') terminal.skill = raw.skill;
       if (raw?.trait && typeof raw.trait === 'object') terminal.trait = raw.trait;
       if (c && (c.ptAttr || c.name)) {
-        const core = { itemName: item.name, name: c.name || item.name, effect: c.effect || '', ptAttr: c.ptAttr, radius: selNode.socketRadius };
+        const core = { itemId: item.id, itemName: item.name, name: c.name || item.name, effect: c.effect || '', ptAttr: c.ptAttr, radius: selNode.socketRadius };
         if (tree.id===MIEFA_TREE_ID || tree.id===MOLIAN_TREE_ID) {
           useSkillTree.getState().embedSocket('B1', selNode.id, core);
           setUpMsg('星核已嵌入，强化范围内点亮的微星。');
@@ -291,7 +292,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
           <span>预览 · {deltaLabel}，正式职业不变</span>
           <button type="button" onClick={activate}>设为主修</button>
         </div>}
-        {tree?.id===MIEFA_TREE_ID && <MiefaPanel close={onClose} />}
+        {tree?.id===MIEFA_TREE_ID && <MiefaPanel close={onClose} preview={preview} select={selectNode} selected={selId} />}
         {tree?.id===MOLIAN_TREE_ID && <MolianPanel preview={preview} close={onClose} select={selectNode} />}
         <TreeTargetLink close={onClose} jump={browseTo} />
       </>}

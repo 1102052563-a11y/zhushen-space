@@ -142,6 +142,7 @@ export interface CombatLogEntry {
 }
 
 export interface BattleContext {
+  daomoGate?: string;            // 正式守门委托的追兵编号，决定开路后真正尝试拦截的对象
   arena?: boolean;
   reason: string;
   location: string;

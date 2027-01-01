@@ -1,5 +1,6 @@
 // 灭法之影的角色级档案随技能树账户和回合快照保存，切换星图不重置课业、魔灵和碑点。
-export const ROUTES = { duanhun: '断魂影', pokong: '破空影', shimo: '噬魔影', jizhi: '极之影' } as const;
+import type { DaomoState } from './daomo';
+export const ROUTES = { duanhun: '断魂影', pokong: '破空影', shimo: '噬魔影', jizhi: '极之影', daomo:'刀魔' } as const;
 export type MiefaRoute = keyof typeof ROUTES;
 // 角色仓库不反向依赖技能树仓库。和共享潜能池一样，由持久化账户提供当前角色的只读查询。
 let activePath: (id:string)=>MiefaState|undefined=()=>undefined
@@ -7,6 +8,9 @@ export function connectMiefaPath(read:typeof activePath) { activePath=read }
 export const miefaForActor=(id:string)=>activePath(id)
 export interface MiefaState {
   route?: MiefaRoute;
+  daomo?: DaomoState;
+  /** 仅旧四道存档有一次补选机会。新定道及已改道者写 false。 */
+  daomoLegacy?: boolean;
   vessel: 'none'|'blade'|'sealed'|'half'|'full';
   eligible: boolean; early: boolean; nodes: string[]; learned: string[]; done: string[];
   traits: Record<string, number>; choice: Record<string, string>; slots: string[]; loadout: string[];
@@ -19,6 +23,7 @@ export interface MiefaState {
   loot?:{name:string;value:20|50|100;ability?:string}[]; sealed: string[]; clock?: { world:string; date:number }; revision: number;
 }
 export type MiefaContext = {
+  daomo?: {world:string; equipped:boolean; finishedWorld:boolean; transfer?:{lock?:string;desc:string}; party?:{id:string;name:string}[]};
   tier:number; level:number; skills:string[]; world:string; round:number; early?:boolean;
   skillLevels?:Record<string,number>; native?:Record<string,number>; source?:string[]; rest?:boolean;
 };
@@ -27,14 +32,17 @@ export type MiefaAction = {
   trial?:string; apply:(s:MiefaState)=>void;
 };
 export interface MiefaCombatInput {
+  daomoSoloUsed?:boolean; daomoEcho?:boolean; daomoWorld?:string;
   state:MiefaState; charId:string; day:number; nodes:string[]; skills:string[];
   bonuses?:Record<string,number>; souls?:string[]; bladeReady:boolean; sealed?:string[];
 }
 export interface MiefaBattleReport {
+  daomo?:import('./daomo').DaomoReport;
   battleId:string; charId:string; day:number; victory:boolean; kills:number; burned:number; damage:number;
   executions:number; shieldUses:number; maintained:number; heart:number; corruption:number; sleepDays:number;
   digestDays:number; soul:string; spirit:string; mode:string; events:string[]; failures:string[]; used:string[]; marks:string[]; loot?:{name:string;value:20|50|100;ability?:string}[];
 }
+export type { DaomoReport, DaomoEscort } from './daomo';
 export function newMiefa(): MiefaState {
   return { eligible:false, early:false, vessel:'none', nodes:[], learned:[], done:[], traits:{}, choice:{}, slots:[], loadout:[],
     qing:0, qStage:0, king:0, form:'', core:'', ultimate:'', points:0, refined:0, crystals:0, soul:0,
@@ -42,6 +50,11 @@ export function newMiefa(): MiefaState {
 }
 export const canChangeForm=(s:MiefaState)=>!s.nodes.includes('D3') || s.learned.includes('青影化身资格') ||
   (s.qing>=85 && !!s.traits['满潜力']);
+export function daomoReady(s:MiefaState) {
+  return !!s.daomo?.revealed && !!s.weapon && s.vessel==='blade' && s.form!=='致命绽放' && s.qStage>=4 &&
+    ['A0','A1','A4','B2','D2','D3'].every(k=>s.nodes.includes(k)) &&
+    ['try.daomo','control','daomo.seal','daomo.hear'].every(k=>s.done.includes(k));
+}
 export function miefaGate(id:string, s?:MiefaState):string {
   if (!s?.eligible) return '先从「灭法传承」完成入门和绝魔确认';
   if (id!=='A0' && !s.nodes.includes('A0')) return '先点亮传承初醒';
@@ -49,6 +62,7 @@ export function miefaGate(id:string, s?:MiefaState):string {
   const [p] = id.split('.');
   if (Object.hasOwn(ROUTES,p)) {
     if (s.route!==p) return s.route ? '当前主道为'+ROUTES[s.route] : '先完成试道，在传承页选择一条主道';
+    if(p==='daomo' && !daomoReady(s)) return '须持有刃内魔灵，完成封刃、压制和听令者并亲自定道';
     if(p==='jizhi' && !s.choice.focus) return '须绑定一项实修技法';
   }
   if (id==='A4' && !s.weapon) return '先在传承页指定一件合格武器';

@@ -3,8 +3,9 @@ import type { BattleState, Combatant } from '../store/combatStore';
 import { prepareMiefaPlan } from '../systems/combatPower';
 import { bladeLine, ex, form, has, internal, maxStage, noSpirit, shadowForecast, upkeep, type MiefaPlan } from '../systems/miefaCombat';
 import { miefaMoves, MIEFA_PREFIX } from '../systems/miefaCombatActions';
+import { DaomoCombatPanel } from './DaomoCombatPanel';
 
-type Props={ battle:BattleState; actor:Combatant; target?:string; cast:(targets:string[],skill:string)=>void };
+type Props={ battle:BattleState; actor:Combatant; target?:string; cast:(targets:string[],skill:string,authorization?:string)=>void };
 /** 开关写入准备计划；只有 settleAction 中的克隆能扣费。自选招式只能提交给主版回合驱动。 */
 export function MiefaCombatPanel({battle,actor,target,cast}:Props) {
   const [selected,setSelected]=useState('');
@@ -12,14 +13,14 @@ export function MiefaCombatPanel({battle,actor,target,cast}:Props) {
   const m=actor.miefa!;
   const {s,plan:p,report:r}=m;
   const forecast=shadowForecast(m);
-  const moves=miefaMoves(battle,actor);
+  const moves=miefaMoves(battle,actor).filter(v=>!v.daomo);
   const move=moves.find(v=>v.name===selected)??moves[0];
   const targets=battle.order.filter(id=>{
     const v=battle.participants[id];
     return v.curHp>0 && !v.left && id!==actor.id && (v.side===actor.side)===(move?.target==='ally');
   });
   const pick=move?.target==='self'?actor.id:targets.includes(aim)?aim:target && targets.includes(target)?target:targets[0];
-  const command=miefaMoves(battle,actor,battle.participants[pick]).find(v=>v.name===move?.name);
+  const command=miefaMoves(battle,actor,battle.participants[pick]).find(v=>!v.daomo && v.name===move?.name);
   const risk=p.heart==='魔影' && r.corruption<=70 && forecast.corruption>70;
   function modify(change:Partial<MiefaPlan>) {
     prepareMiefaPlan(battle,actor.id,change);
@@ -47,10 +48,13 @@ export function MiefaCombatPanel({battle,actor,target,cast}:Props) {
       <label>心核 {r.heart}/100 <select value={p.heart} onChange={e=>modify({heart:e.target.value as MiefaPlan['heart'],consent:false})}>
         <option>收势</option><option disabled={!forecast.canKeep}>魔影</option><option disabled={!forecast.canEnd}>绝灭影</option>
       </select></label>
-      <span>刀魔化 {r.corruption}%{p.heart==='魔影'?' → '+forecast.corruption+'%':''} · 收招预留 {forecast.reserve}</span>
-      {risk && <label className="mf-alert"><input type="checkbox" checked={p.consent} onChange={e=>modify({consent:e.target.checked})}/>
+      <span>{m.daomo ? p.heart==='魔影'?'维持魔影 +'+forecast.gain:'已选'+p.heart :
+        '刀魔化 '+r.corruption+'%'+(p.heart==='魔影'?' → '+forecast.corruption+'%':'')} · 收招预留 {forecast.reserve}</span>
+      {risk && m.daomo && <span className="mf-alert">普通行动自动收势。越线须在下方选择刀魔招式并亲自确认。</span>}
+      {risk && !m.daomo && <label className="mf-alert"><input type="checkbox" checked={p.consent} onChange={e=>modify({consent:e.target.checked})}/>
         确认本轮越过 70%，刀魔化不可逆。未勾选自动收势。</label>}
     </div>}
+    {m.daomo && <DaomoCombatPanel key={target} battle={battle} actor={actor} target={target} cast={cast}/>}
     {(moves.length>0 || s.qStage>=5 || has(m,'D3')) && <details>
       <summary>灭法招式与反应 {p.blade?'· 魔刃 '+bladeLine(m,battle.initialState[actor.id])+'%':''}{p.interrupt?' · 阻断':''}</summary>
       <div className="mf-row">
