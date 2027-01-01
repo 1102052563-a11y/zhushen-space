@@ -57,6 +57,18 @@ export function difference(dir, baseline, revision) {
   const data = Object.create(null);
   let size = 0;
   let changes = 0;
+  // 0.19.5 的旧安装包仍有脚本和 URL 模块。两端都会从安装包补回未覆盖的文件。
+  // 每次跳版都要屏蔽这两个路径，不改动安装基线或玩家的脚本库。
+  for (const [name, empty] of [
+    ['assets/twintail-v5.6.53-BW3U5bZi.js', 'export default null;\n'],
+    ['assets/twintail-v5.6.53-D4arIHC3.json', 'null\n'],
+  ]) {
+    if (now[name]) throw Error('构建产物不应包含已移除的内置双马尾脚本 ' + name);
+    if (!Object.hasOwn(baseline, name)) continue;
+    data[name] = Buffer.from(empty);
+    size += data[name].length;
+    changes++;
+  }
   for (const [name, digest] of Object.entries(now)) {
     if (name !== 'index.html' && baseline[name] === digest) continue;
     if (baseline[name] !== digest) changes++;

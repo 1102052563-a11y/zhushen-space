@@ -110,8 +110,7 @@ window.addEventListener('message', async function start(event) {
         notice(data);
       }else if(action==='twintail'){
         metheus.hide();
-        result=await twintail.open(data);
-        save();
+        await twintail.open();
       }else if(action==='metheus'){
         if(data.show)twintail.close();
         result=await metheus.open(data);

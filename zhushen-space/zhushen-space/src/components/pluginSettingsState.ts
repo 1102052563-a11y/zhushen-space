@@ -74,7 +74,7 @@ export async function runPluginAction(action: Action) {
   const { busy, plugins, checks } = getState();
   const plugin = plugins.find(p => p.id === id);
   if (busy || !plugin?.builtin) return;
-  if (type === 'twintail' && (id !== 'JS-Slash-Runner' || plugin.state === 'loading')) return;
+  if (type === 'twintail' && (id !== 'JS-Slash-Runner' || !plugin.enabled || plugin.state !== 'active' || !plugin.twintailActive)) return;
   if (type === 'show' && (!plugin.enabled || plugin.state === 'loading' || plugin.state === 'error')) return;
   if (type === 'reload' && (!plugin.enabled || plugin.state === 'loading')) return;
   if ((type === 'check' || type === 'update') && !isDesktop()) return;

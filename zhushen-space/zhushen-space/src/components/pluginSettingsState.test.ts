@@ -34,7 +34,7 @@ describe('设置中的独立插件页', () => {
   it('从设置目录和搜索直达插件页', () => {
     expect(resolveRoute('plugins')).toEqual({ page: 'plugins' });
     expect(describePage('plugins')).toMatchObject({ parent: 'home', name: '插件' });
-    for (const query of ['插件更新', '酒馆助手', '提示词助手', 'ST-Prompt-Template', '重新加载', '双马尾', '手机本地生图插件', '一键连接', '导入脚本']) {
+    for (const query of ['插件更新', '酒馆助手', '提示词助手', 'ST-Prompt-Template', '重新加载', '双马尾', '手机本地生图插件', '一键连接', '导入脚本', '外部脚本']) {
       expect(searchSettings(query).map(item => item.page)).toContain('plugins');
     }
     for (const query of ['Metheus', '手机本地生图']) {
@@ -96,13 +96,21 @@ describe('设置中的独立插件页', () => {
     expect(connectMetheus).not.toHaveBeenCalled();
   });
 
-  it('双马尾入口仅在酒馆助手下按需启动，可从关闭状态直接打开', async () => {
+  it('仅打开已在酒馆助手中运行的外部双马尾脚本，不代为启用或安装', async () => {
     vi.mocked(isDesktop).mockReturnValue(false);
     await refreshPlugins();
     await runPluginAction({ type: 'twintail', id: template.id });
+    await runPluginAction({ type: 'twintail', id: helper.id });
+    const active = { ...helper, enabled: true, state: 'active' as const };
+    vi.mocked(listPlugins).mockResolvedValue([active]);
+    await refreshPlugins();
+    await runPluginAction({ type: 'twintail', id: helper.id });
     expect(showTwintail).not.toHaveBeenCalled();
+    vi.mocked(listPlugins).mockResolvedValue([{ ...active, twintailActive: true }]);
+    await refreshPlugins();
     await runPluginAction({ type: 'twintail', id: helper.id });
     expect(showTwintail).toHaveBeenCalledOnce();
+    expect(setPluginEnabled).not.toHaveBeenCalled();
     expect(updatePlugin).not.toHaveBeenCalled();
   });
 

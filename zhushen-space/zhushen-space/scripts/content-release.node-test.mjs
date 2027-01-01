@@ -37,6 +37,25 @@ test('内容包只写入入口和差异文件，并始终以本次安装的内�
   assert(!difference(root, base, 3).paths.includes('assets/main.js'));
 });
 
+test('旧安装包跳版时覆盖已移除的脚本和入口，保留适配器，其他基线不添加空文件', t => {
+  const { root, save, base } = setup(t);
+  const entry = 'assets/twintail-v5.6.53-BW3U5bZi.js';
+  const json = 'assets/twintail-v5.6.53-D4arIHC3.json';
+  const adapter = 'assets/twintailUpdate-CQKpzpVV.js';
+  assert.deepEqual(difference(root, base, 1).paths, ['index.html']);
+  const legacy = { ...base, [entry]: 'old', [json]: 'old', [adapter]: 'old' };
+  for (const revision of [8, 10]) {
+    const patch = difference(root, legacy, revision);
+    assert.equal(patch.changes, 2);
+    const files = unzipSync(patch.zip);
+    assert.equal(Buffer.from(files[entry]).toString().trim(), 'export default null;');
+    assert.equal(JSON.parse(Buffer.from(files[json]).toString()), null);
+    assert.equal(files[adapter], undefined);
+  }
+  save(json, 'old script');
+  assert.throws(() => difference(root, legacy, 11), /已移除/);
+});
+
 test('拒绝非正整数、错误入口以及覆盖原生代码和密钥的内容', t => {
   const { root, save, base } = setup(t);
   for (const revision of [-1, 0, 1.1, 2147483648]) assert.throws(() => difference(root, base, revision));

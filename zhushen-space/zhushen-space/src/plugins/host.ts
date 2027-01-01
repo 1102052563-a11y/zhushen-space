@@ -7,6 +7,7 @@ import { setMetheusActive } from './metheusRegex';
 export interface PluginInfo {
   id:string; name:string; version:string; builtin:boolean; enabled:boolean;
   state:'inactive'|'active'|'loading'|'error'; error?:string;
+  twintailActive?: boolean;
 }
 const blank:PluginGameSnapshot = { chatId:'',playerName:'玩家',characterName:'轮回乐园',turn:0,messages:[],variables:{},characters:[],worldBooks:[] };
 let game=blank;
@@ -31,6 +32,7 @@ export function hasEnabledPlugins(){return enabled.size>0}
 export async function listPlugins():Promise<PluginInfo[]> {
   const info=await versions();
   return bundled.map(p=>({...p,builtin:true,enabled:enabled.has(p.id),
+    twintailActive:p.id==='JS-Slash-Runner' && current?.twintail===true,
     version:info.find(v=>v.id===p.id)?.version||p.version,state:'inactive',error:storageWarning,...status.get(p.id)}));
 }
 const explain=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -141,6 +143,7 @@ async function launch(n:number) {
       void s.metheus.serve(data.op,data.value,ports[0]);
     }else if(data.type==='twintail'&&enabled.has('JS-Slash-Runner')){
       s.twintail=data.active===true;
+      changed();
     }else if(data.type==='updateFile'&&ports[0]&&s.twintail){
       const reply=ports[0];
       try {
@@ -245,6 +248,11 @@ export function pluginStoryPort(){
   if(current?.twintail && current.chatId && current.chatId===game.chatId && enabled.has('JS-Slash-Runner'))return current.port;
 }
 
+function showHelperFrame(s:FrameSession){
+  if(!s.dialog.open)s.dialog.showModal();
+  s.frame.focus();
+  s.frame.contentWindow?.focus();
+}
 async function helperSession(show:boolean){
   const id='JS-Slash-Runner';
   if(!enabled.has(id))await setPluginEnabled(id,true);
@@ -252,17 +260,15 @@ async function helperSession(show:boolean){
   else await ensure();
   const s=current;
   if(!s||status.get(id)?.state!=='active')throw Error(status.get(id)?.error||'酒馆助手未就绪。');
-  if(show){
-    if(!s.dialog.open)s.dialog.showModal();
-    s.frame.focus();
-    s.frame.contentWindow?.focus();
-  }
+  if(show)showHelperFrame(s);
   return s;
 }
 export async function showTwintail(){
-  const s=await helperSession(true);
+  const s=current;
+  if(!enabled.has('JS-Slash-Runner')||!s?.twintail)throw Error('请先在酒馆助手的脚本库中导入并启用双马尾脚本。');
+  showHelperFrame(s);
   try{
-    await openTwintail(s);
+    await call(s,'twintail',null);
   }catch(error){
     s.dialog.close();
     throw error;
@@ -292,17 +298,6 @@ export async function drawMetheus(prompt:string, signal?:AbortSignal){
   if(s!==current||!(blob instanceof Blob)||!blob.size||blob.size>32*1024*1024||!/^image\/(jpeg|png|webp)$/.test(blob.type))
     throw Error('手机本地生图返回的图片不可用。');
   return blob;
-}
-async function openTwintail(s:FrameSession){
-  if(!await call(s,'twintail',null)){
-    const {default:url}=await import('./twintail-v5.6.53.json?url');
-    const response=await window.fetch(url,{signal:AbortSignal.timeout(20000)});
-    if(!response.ok)throw Error('读取内置双马尾脚本失败。');
-    const script=await response.json();
-    if(s!==current)throw Error('已切换存档，请重新打开插件。');
-    await call(s,'twintail',script);
-  }
-  await flushPluginSettings();
 }
 export function syncPluginGame(next:PluginGameSnapshot){
   const reset=game.chatId!==next.chatId;
