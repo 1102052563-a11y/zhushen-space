@@ -2,6 +2,7 @@ import { archiveGapPrompt, missingArchiveFields, privateArchiveRule } from '../p
 import { archiveReplacement, hiddenArchivePath, npcProfileInsert, recoverStaleArchive } from './privateCast';
 import { dump } from 'js-yaml';
 import * as z from 'zod/mini';
+import { isChest } from '../chestEngine';
 import { readableNumbers } from './readableNumbers';
 import { beforeFields, explicitField, locks } from './fieldView';
 import { compactOutputRules, factionRegistration } from './protocolGuide';
@@ -28,6 +29,13 @@ type Data = Record<string, unknown>;
 function fullSnapshot(data: Data) {
   return isObject(data.主角) && isObject(data.世界) && isObject(data.杂项) &&
     Array.isArray(data.新增NPC) && Array.isArray(data.返场NPC);
+}
+
+function gearChest(row: unknown) {
+  return isObject(row) && row.类型 === '特殊物品' && typeof row.名称 === 'string' &&
+    isChest({ name: row.名称, category: row.类型, equipped: !!row.已装备,
+      subType: typeof row.细分类型 === 'string' ? row.细分类型 : '',
+      tags: Array.isArray(row.标签) ? row.标签 : [] });
 }
 
 // 仅识别完整回合中误省「杂项」的单条追加。坏值仍留在原路径报错，不能牵连有效的入场组。
@@ -144,10 +152,12 @@ function outputFormat(data: Data, options: PromptOptions): string {
         (npc ? '补齐已有 NPC 的性别、外貌详情、生图标签和原则底线时用 replace，追加记忆用 insert。' : ''));
     }
     if (isObject(data.背包) && Object.keys(data.背包).length) {
-      rules.push('逐项核对主角本轮实际消耗，非交易用尽时只写 {"op":"remove","path":"/物品/原编号"}，不保底留 1。还有剩余只扣实际用量。换装、换包、脱下或收起不扣库存。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
+      rules.push('逐项核对主角本轮实际消耗，物品表内非交易用尽时只写 {"op":"remove","path":"/物品/原编号"}，不保底留 1。还有剩余只扣实际用量。换装、换包、脱下或收起不扣库存。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
       if (Array.isArray(data.交易事件))
         rules.push('逐件核对正文末尾的持有人。主角实际归还或转交用转移，赠与用赠送，逐笔 insert /交易事件/- 写交出、原编号、实交数量和对方。只记一次，不再 remove 或扣数量。仅打算、遭拒、临时展示或最终已取回不扣。');
     }
+    if (isObject(data.装备) && Object.values(data.装备).some(gearChest))
+      rules.push('宝箱按快照所在表和原编号扣减。装备表中的宝箱全部开启用 remove /装备/原编号，部分开启只对 /装备/原编号/数量 用负数 delta。面板已结算的开箱不重复扣箱或发奖。');
     if (isObject(data.任务))
       rules.push('逐项对照正文与任务进度，区分亲见、转述和猜测。拒绝的差事、未选建议和将来打算不写成已做。局部辞工或改道不等于整条任务失败或放弃。');
     if (away)
@@ -599,6 +609,12 @@ export function applyMvuPatch(raw: unknown, data: Data,
     const removed = new Set<string>();
     for (const [i, op] of validated.data.entries()) {
       if (op.op !== 'remove') continue;
+      // 宝箱从物品入口获得后会列在装备表。先统一原编号路径，后续锁定、重复扣除和可见性校验共用同一行。
+      const id = /^\/背包\/(I_B1_\d+)$/.exec(op.path)?.[1];
+      if (id && isObject(data.背包) && isObject(data.装备) && Object.hasOwn(data.装备, id) && gearChest(data.装备[id])) {
+        check(!Object.hasOwn(data.背包, id), patchLabel(indices?.[i] ?? i, op) + '，物品和装备编号重复，无法确认宝箱');
+        op.path = '/装备/' + id;
+      }
       const cast = /^\/(在场NPC|宠物)\/([CG]\d{1,12})\/背包\/(I_\2_\d+)$/.exec(op.path);
       const gear = /^\/装备\/(I_B1_\d+)$/.exec(op.path);
       if (gear) {
@@ -609,7 +625,8 @@ export function applyMvuPatch(raw: unknown, data: Data,
           Number.isSafeInteger(item.数量) && item.数量 > 0, label + '，请核对装备原编号和库存');
         check(!item.已装备 && !item.已锁定 && !item._已收纳 && !item.锁定字段,
           label + '，已装备、锁定或收纳的物品不能整件移除');
-        resolvedNotes.push('第' + ((indices?.[i] ?? i) + 1) + '条：装备表物品用尽，按原编号将数量归零');
+        resolvedNotes.push('第' + ((indices?.[i] ?? i) + 1) + '条：' +
+          (id ? '宝箱在装备表中，按原编号 ' + id + ' 将数量归零' : '装备表物品用尽，按原编号将数量归零'));
       } else if (cast) {
         const [, group, id, itemId] = cast;
         const roster = data[group];

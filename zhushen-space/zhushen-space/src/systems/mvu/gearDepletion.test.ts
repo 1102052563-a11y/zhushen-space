@@ -4,13 +4,14 @@ import { lkItemField, useLocks } from '../../store/lockStore';
 import { itemCoreReset, reconcileItems, seedItemsIfEmpty } from '../ledger/itemCore';
 import { runStateTransaction } from '../stateTransaction';
 import { prepareMvuSettlement } from './narrative';
-import { applyMvuPatch, type VerifiedPatch } from './protocol';
+import { applyMvuPatch, buildMvuPrompt, type VerifiedPatch } from './protocol';
 import { buildMvuSnapshot } from './snapshot';
 
 const chest: InventoryItem = { id: 'I_B1_01', name: '带霜的兽皮宝箱', category: '特殊物品', subType: '宝箱',
   gradeDesc: '绿色', quantity: 1, effect: '开启后获得物品', tags: [], equipped: false, addedAt: 1 };
 const path = '/装备/' + chest.id;
 const remove = { op: 'remove', path };
+const openChest = { op: 'remove', path: '/物品/' + chest.id };
 const zero = { op: 'replace', path: path + '/数量', value: 0 };
 const pendant = { op: 'insert', path: '/装备/-', value: { 名称: '寒松辟邪玉佩', 类型: '饰品', 品级: '绿色', 细分类型: '玉佩',
   数量: 1, 效果: '装备时敏捷+1，体质+1。', 攻防: '防御力 4-6', 耐久: '20/20', 评分: '29', 获得途径: '开启带霜的兽皮宝箱',
@@ -35,8 +36,9 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it.each([false, true])('装备表开箱按原编号核销一次，未穿戴玉佩和两株草药一起入库，宽松=%s', relaxed => {
-  const ops = [remove, pendant, herbs], raw = code(ops);
+it.each([remove, openChest].flatMap(op => [false, true].map(relaxed => ({ op, relaxed }))))(
+  '$op.path 开箱按原编号核销一次，未穿戴玉佩和两株草药一起入库，宽松=$relaxed', ({ op, relaxed }) => {
+  const ops = [op, pendant, herbs], raw = code(ops);
   const result = plan(ops, relaxed);
   expect(result.plan.pending).toBeUndefined();
   expect(result.issues).toBeUndefined();
@@ -51,6 +53,46 @@ it.each([false, true])('装备表开箱按原编号核销一次，未穿戴玉�
   expect(bag().recentlyDeleted).toMatchObject([{ id: chest.id, quantity: 1, deleteKind: 'used' }]);
   expect(reconcileItems(bag().items)).toEqual([]);
   expect(plan(ops, relaxed).apply).toBeUndefined();
+});
+
+it('四个原编号共五箱，第七条起按装备表核销，不改原补丁和快照', () => {
+  const boxes = ['溃兵木箱', '哥布林萨满祭司木匣', '大只佬战利品箱', '老萨满头目宝箱'].map((name, i) =>
+    ({ ...chest, name, id: 'I_B1_' + (11 + i), quantity: i ? 1 : 2 }));
+  useItems.setState({ items: boxes });
+  const before = buildMvuSnapshot().data;
+  const ops = boxes.map(it => ({ op: 'remove', path: '/物品/' + it.id }));
+  const raw = code(ops), notes: string[] = [];
+  let preview: VerifiedPatch | undefined;
+  const after = applyMvuPatch(ops, before, undefined, notes, { preview: p => { preview = p; } }, [6, 7, 8, 9]);
+  expect(preview).toEqual({ indices: [6, 7, 8, 9], operations: boxes.map(it =>
+    ({ op: 'replace', path: '/装备/' + it.id + '/数量', value: 0 })) });
+  expect(notes[0]).toMatch(/第7条.*装备表.*I_B1_11/);
+  expect(code(ops)).toBe(raw);
+  for (const it of boxes) {
+    expect(before.装备).toMatchObject({ [it.id]: { _编号: it.id, 数量: it.quantity } });
+    expect(after.装备).toMatchObject({ [it.id]: { _编号: it.id, 数量: 0 } });
+  }
+  expect(buildMvuPrompt(before, '')).toContain('remove /装备/原编号');
+});
+
+it('物品路径不跨表删除普通装备，也不允许借别名重复扣箱、改写或绕过可见范围', () => {
+  const before = buildMvuSnapshot().data;
+  expect(() => applyMvuPatch([openChest], { ...before, 背包: { [chest.id]: { 数量: 1 } } })).toThrow(/编号重复/);
+  expect(() => applyMvuPatch([openChest], { ...before, 装备: {} })).toThrow(/父路径不存在/);
+  expect(() => applyMvuPatch([{ ...zero, path: openChest.path + '/数量' }], before)).toThrow(/父路径不存在/);
+  for (const ops of [[openChest, remove], [remove, openChest], [zero, openChest], [openChest, zero],
+    [openChest, { op: 'replace', path: path + '/备注', value: '开过' }], [{ ...openChest, value: 0 }]]) {
+    expect(plan([...ops, herbs]).apply, JSON.stringify(ops)).toBeUndefined();
+  }
+  const hidden = { ...buildMvuSnapshot().data, 装备: {} };
+  const result = prepareMvuSettlement(story, { update: code([openChest, herbs]), sentView: { data: hidden, separate: true } },
+    '开启宝箱', [], { strict: true, relaxed: true });
+  expect(result.apply).toBeUndefined();
+  for (const flag of [{ locked: true }, { archived: true }, { equipped: true, equipSlot: 'weapon:off1' },
+    { name: '旧剑', category: '武器' as const }, { name: '宝箱钥匙', subType: '钥匙' }]) {
+    useItems.setState({ items: [{ ...chest, ...flag }] });
+    expect(plan([openChest, herbs]).apply).toBeUndefined();
+  }
 });
 
 it('新增装备仅兼容未穿戴的布尔回显，拒绝矛盾槽位', () => {
