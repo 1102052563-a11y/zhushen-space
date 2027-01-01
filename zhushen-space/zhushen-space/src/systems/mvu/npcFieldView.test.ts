@@ -3,12 +3,13 @@ import { load } from 'js-yaml';
 import { useItems } from '../../store/itemStore';
 import { useSettings } from '../../store/settingsStore';
 import { useNpc } from '../../store/npcStore';
-import { lkItemField, lkNpcField, useLocks } from '../../store/lockStore';
+import { lkCharSkill, lkItemField, lkNpcField, useLocks } from '../../store/lockStore';
 import { useCharacters } from '../../store/characterStore';
 import { useMisc } from '../../store/miscStore';
 import { captureContext, contextForMacros, projectMvuContext } from './context';
 import { readMvuContext } from './contextOptions';
 import { object, type Row } from './contextRows';
+import { selectCastLoadout } from './castLoadoutView';
 import { compactNpcFields } from './npcFieldView';
 import { applyMvuPatch, formatMvuMacro, formatMvuVariable } from './protocol';
 import { repairPatch } from './repair';
@@ -199,6 +200,47 @@ it.each([
   const ops = [loan, ...scene, replace(notePath, '沾了泥'), extra];
   const plan = noteUpdate(ops);
   expect(plan.issues?.some(i => i.indices?.includes(0) && i.indices.includes(2) && i.indices.includes(3))).toBe(true);
+});
+
+
+function skillScene(mode = '') {
+  const id = 'S_C1_01';
+  const cast = useCharacters.getState();
+  cast.addSkill('C1', { id, name: '疾行', level: 'Lv.1', desc: '轻装前行', effect: '加快步伐',
+    target: '自己', cost: 'EP5', cooldown: '2回合', skillType: '主动' });
+  cast.addTrait('C1', { name: '耳聪', effect: '听得更远', desc: '辨别方向', rarity: 'D' });
+  if (mode === 'locked') useLocks.getState().lock(lkCharSkill('C1', '疾行', 'effect'), '加快步伐');
+  useNpc.getState().upsertNpc('C1', { gender: '男', items: [boot], mvuLoadoutReady: { gear: true, skills: true, traits: true } });
+  const base = buildMvuSnapshot(input).data;
+  const data = mode === 'full' ? base : selectCastLoadout(base, base, input, '', '');
+  if (mode === 'noSkill') delete object(actor(data).技能)[id];
+  const ops = [...scene, insert('/NPC/C1/技能/' + id + '/目标', '全队'), insert('/NPC/C1/技能/' + id + '/效果', '瞬移'),
+    insert('/NPC/C1/天赋/耳聪/效果', '辨认所有人'), insert('/NPC/C1/物品/I_C1_01/效果', '提高移速')];
+  if (mode === 'private') ops.push(replace('/NPC/C1/私密档案', { 当前心事: '未公开' }));
+  if (mode === 'transfer') ops.push(insert('/物品/-', { 名称: '皮靴', 品级: '白色', 类型: '防具', 数量: 1, 效果: '防水' }));
+  const update = '<UpdateVariable><Analysis>Guard.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+  return prepareMvuSettlement('白榆核验过桥凭证后继续沿桥巡逻。', { update, sentView: { data, separate: true } },
+    input, [], { relaxed: true, separate: true });
+}
+
+it('独立结算把精简人物摘要误当空白时，整批技能、天赋和装备明细均保持原样，仍结算可见记忆', () => {
+  const plan = skillScene();
+  expect(plan.issues).toMatchObject([{ code: 'MVU-400', indices: [2, 3, 4, 5], level: '跳过' }]);
+  expect(plan.issues![0].reason).not.toMatch(/瞬移|加快步伐|听得更远/);
+  plan.apply!();
+  expect(useCharacters.getState().characters.C1).toMatchObject({
+    skills: [{ target: '自己', effect: '加快步伐' }], traits: [{ effect: '听得更远' }],
+    memory: { shortTerm: [{ content: '我看过过桥凭证' }] },
+  });
+  expect(useNpc.getState().npcs.C1.items.find(i => i.id === boot.id)?.effect).toBe('防水');
+});
+
+it.each(['full', 'noSkill', 'locked', 'private', 'transfer'])('精简明细保护不改变整条档案、锁、隐私或交易核验 %s', mode => {
+  const plan = skillScene(mode);
+  expect(plan.issues?.some(i => i.indices?.includes(1) && i.indices.includes(2))).toBe(true);
+  plan.apply?.();
+  expect(useCharacters.getState().characters.C1.skills[0]).toMatchObject({ target: '自己', effect: '加快步伐' });
+  expect(useNpc.getState().npcs.C1.privateArchive).toBeUndefined();
 });
 
 const badPrivate=replace('/NPC/C1/私密档案',{当前心事:'不写入'});
