@@ -64,8 +64,20 @@ it('实际收刀进城仍登记一次，之后不重复盘查', () => {
 function openTrial(kind: string) {
   const scythe = kind === '魔镰';
   tree().setActiveTree('B1', scythe ? MOLIAN_TREE_ID : MIEFA_TREE_ID);
-  if (scythe) runMolianAction('well.help', hero().molian!.revision, true);
-  else runMiefaAction('intro', hero().miefa?.revision ?? 0, true);
+  // 入门不再走正文。使用真正需要玩家在后续回合完成的试炼，验证回忆不能误交付。
+  expect(tree().rankUpNode('B1', 'A0')).toBe(true);
+  if (scythe) {
+    usePlayer.getState().setProfile({ tier: '三阶', level: 30 });
+    runMolianAction('practice', hero().molian!.revision, true);
+    tree().grantBonusPP('B1', 30);
+    for (const id of ['A2', 'A3', 'B2', 'B3', 'C2', 'C3']) {
+      const node = tree().trees[MOLIAN_TREE_ID].nodes.find(n => n.id === id)!;
+      for (let rank = 0; rank < (node.maxRank ?? 3); rank++) expect(tree().rankUpNode('B1', id), id).toBe(true);
+    }
+    runMolianAction('blood.try1', hero().molian!.revision, true);
+  } else {
+    runMiefaAction('blue.1', hero().miefa!.revision, true);
+  }
   const state = () => scythe ? hero().molian! : hero().miefa!;
   const trial = state().trial!;
   const tag = '【' + (scythe ? '魔镰' : '') + '试炼通过·' + trial.token + '】';
